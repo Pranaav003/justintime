@@ -90,6 +90,27 @@ describe('locateSnippet', () => {
   it('returns undefined when the snippet is not present (falls back to advisory lines)', () => {
     expect(locateSnippet(file, 'no.such.code();')).toBeUndefined();
   });
+
+  it('tolerates a snippet whose leading indentation was dropped', () => {
+    expect(locateSnippet(file, 'return cart;')).toEqual({ startLine: 3, endLine: 3 });
+    expect(locateSnippet(file, 'cart.total += item.price;\n  return cart;\n')).toEqual({ startLine: 2, endLine: 3 });
+  });
+
+  it('tolerates collapsed internal whitespace and surrounding blank lines', () => {
+    const text = 'a\nconst  x =   1;\nb\n';
+    expect(locateSnippet(text, '\nconst x = 1;\n\n')).toEqual({ startLine: 2, endLine: 2 });
+  });
+
+  it('chooses the repeated match nearest the advisory line', () => {
+    const text = ['function a() {', '  return x;', '}', 'function b() {', '  return x;', '}'].join('\n');
+    expect(locateSnippet(text, 'return x;', 5)).toEqual({ startLine: 5, endLine: 5 });
+    expect(locateSnippet(text, 'return x;', 1)).toEqual({ startLine: 2, endLine: 2 });
+    expect(locateSnippet(text, 'return x;')).toBeUndefined();
+  });
+
+  it('keeps edit anchoring strict about indentation', () => {
+    expect(findAnchor(file, hunk({ oldText: 'return cart;' })).status).toBe('not_found');
+  });
 });
 
 describe('applyHunks', () => {

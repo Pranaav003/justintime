@@ -100,12 +100,35 @@ export function findAnchor(fileText: string, h: AnchoredHunk): AnchorResult {
  * or undefined if it isn't found uniquely. Used to anchor navigation/highlights
  * to the real code instead of trusting the model's advisory line numbers.
  */
-export function locateSnippet(fileText: string, snippet: string): { startLine: number; endLine: number } | undefined {
+export function locateSnippet(
+  fileText: string,
+  snippet: string,
+  hintLine?: number,
+): { startLine: number; endLine: number } | undefined {
   const r = findAnchor(fileText, { contextBefore: '', oldText: snippet, newText: '', contextAfter: '' });
-  if (r.status !== 'ok' || r.endLineExclusive <= r.startLine) {
-    return undefined;
+  if (r.status === 'ok' && r.endLineExclusive > r.startLine) {
+    return { startLine: r.startLine + 1, endLine: r.endLineExclusive };
   }
-  return { startLine: r.startLine + 1, endLine: r.endLineExclusive };
+  // Navigation only (never edits): models routinely drop leading indentation or
+  // reflow spaces when quoting a line, so retry ignoring whitespace runs.
+  const norm = (line: string) => line.trim().replace(/\s+/g, ' ');
+  const block = toHunkLines(snippet).map(norm);
+  while (block.length > 0 && block[0] === '') block.shift();
+  while (block.length > 0 && block[block.length - 1] === '') block.pop();
+  if (block.length === 0) return undefined;
+  const lines = toFileLines(fileText).map(norm);
+  const starts: number[] = [];
+  for (let i = 0; i + block.length <= lines.length; i++) {
+    if (block.every((b, j) => lines[i + j] === b)) starts.push(i);
+  }
+  let chosen: number | undefined;
+  if (starts.length === 1) {
+    chosen = starts[0];
+  } else if (starts.length > 1 && hintLine !== undefined) {
+    // Repeated code: the model's advisory line disambiguates.
+    chosen = starts.reduce((best, s) => (Math.abs(s + 1 - hintLine) < Math.abs(best + 1 - hintLine) ? s : best));
+  }
+  return chosen === undefined ? undefined : { startLine: chosen + 1, endLine: chosen + block.length };
 }
 
 /**

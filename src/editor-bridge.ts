@@ -1,5 +1,9 @@
 import * as vscode from 'vscode';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { WorkspacePaths, WorkspacePathError, isFileNotFound } from './workspace-paths';
 import { applyHunks } from './anchor';
+import { searchWorkspace } from './workspace-search';
 import type { HydratedStep, ApplyOutcome } from './types';
 
 /**
@@ -8,9 +12,18 @@ import type { HydratedStep, ApplyOutcome } from './types';
  * WorkspaceEdit-based application (dirty-buffer safe, integrates with undo), and
  * the native diff editor via a virtual-document content provider.
  *
- * Not unit-tested (importing `vscode` requires the extension host); covered by
- * the Task 11 E2E suite.
+ * Filesystem boundaries have focused mocked-host tests and extension-host coverage.
  */
+
+/**
+ * Files enumerated for provider search and path resolution. Large repositories
+ * must be searchable beyond what fits in a prompt; the prompt itself receives a
+ * directory overview when the list exceeds REPO_MAP_PROMPT_LIMIT.
+ */
+export const WORKSPACE_FILE_LIMIT = 50_000;
+/** Files above this size (generated bundles, data) are not searched. */
+const MAX_SEARCH_FILE_BYTES = 1_000_000;
+const LISTING_TTL_MS = 30_000;
 
 export interface EditorBridgeConfig {
   highlightColor: string;
@@ -55,11 +68,13 @@ export class EditorBridge implements vscode.Disposable {
   private current?: { uri: vscode.Uri; range: vscode.Range };
   private readonly disposables: vscode.Disposable[] = [];
   private readonly diffProvider = new DiffContentProvider();
+  private readonly paths: WorkspacePaths;
 
   constructor(
-    private readonly workspaceRoot: string,
+    workspaceRoot: string,
     config: EditorBridgeConfig,
   ) {
+    this.paths = new WorkspacePaths(workspaceRoot);
     this.targetDecoration = vscode.window.createTextEditorDecorationType({
       backgroundColor: config.highlightColor,
       isWholeLine: true,
@@ -77,70 +92,126 @@ export class EditorBridge implements vscode.Disposable {
     );
   }
 
-  private uriFor(relPath: string): vscode.Uri {
-    return vscode.Uri.joinPath(vscode.Uri.file(this.workspaceRoot), relPath);
+  private async uriFor(relPath: string): Promise<vscode.Uri> {
+    return vscode.Uri.file(await this.paths.resolve(relPath));
   }
 
-  /** Bounded, noise-excluded list of workspace-relative file paths for the repo map. */
+  private listing?: { at: number; files: Promise<string[]> };
+
+  /**
+   * Bounded, noise-excluded list of workspace-relative file paths. One walkthrough
+   * searches repeatedly, so a listing is reused for a short window.
+   */
   async listFiles(): Promise<string[]> {
+    const now = Date.now();
+    if (!this.listing || now - this.listing.at > LISTING_TTL_MS) {
+      const files = this.enumerateFiles();
+      this.listing = { at: now, files };
+      files.catch(() => { if (this.listing?.files === files) this.listing = undefined; });
+    }
+    return [...(await this.listing.files)];
+  }
+
+  private async enumerateFiles(): Promise<string[]> {
     const exclude =
-      '{**/node_modules/**,**/.git/**,**/dist/**,**/dist-e2e/**,**/dist-smoke/**,**/out/**,**/build/**,**/.vscode-test/**,**/coverage/**,**/*.map,**/*.vsix,**/*.lock,**/*-lock.json}';
-    const uris = await vscode.workspace.findFiles('**/*', exclude, 600);
-    return uris.map((u) => vscode.workspace.asRelativePath(u, false)).sort();
-  }
-
-  /** Grep the workspace (repo-map files) for a keyword/regex; returns file:line matches. */
-  async searchCode(query: string): Promise<string> {
-    let re: RegExp | undefined;
-    try {
-      re = new RegExp(query, 'i');
-    } catch {
-      re = undefined;
-    }
-    const needle = query.toLowerCase();
-    const matches = (line: string): boolean => (re ? re.test(line) : line.toLowerCase().includes(needle));
-
-    const files = await this.listFiles();
-    const out: string[] = [];
-    const MAX = 40;
-    for (const rel of files) {
-      if (out.length >= MAX) {
-        break;
-      }
-      const content = await this.readFile(rel);
-      if (content === undefined) {
-        continue;
-      }
-      const lines = content.split('\n');
-      for (let i = 0; i < lines.length && out.length < MAX; i++) {
-        if (matches(lines[i]!)) {
-          out.push(`${rel}:${i + 1}: ${lines[i]!.trim().slice(0, 200)}`);
+      '{**/node_modules/**,**/.git/**,**/dist/**,**/dist-e2e/**,**/dist-smoke/**,**/out/**,**/build/**,**/.vscode-test/**,**/coverage/**,**/*.map,**/*.vsix,**/*.lock,**/*-lock.json,**/*.png,**/*.jpg,**/*.jpeg,**/*.gif,**/*.webp,**/*.bmp,**/*.ico,**/*.icns,**/*.tiff,**/*.pdf,**/*.zip,**/*.gz,**/*.tgz,**/*.jar,**/*.woff,**/*.woff2,**/*.ttf,**/*.otf,**/*.eot,**/*.mp3,**/*.mp4,**/*.mov,**/*.wav,**/*.wasm,**/*.exe,**/*.dll,**/*.so,**/*.dylib,**/*.node,**/*.pyc,**/*.class}';
+    await this.paths.canonicalRoot();
+    const pattern = new vscode.RelativePattern(vscode.Uri.file(this.paths.root), '**/*');
+    const uris = await vscode.workspace.findFiles(pattern, exclude, WORKSPACE_FILE_LIMIT);
+    await this.paths.canonicalRoot();
+    const files: string[] = [];
+    const validate = this.paths.batchValidator();
+    const bounded = uris.slice(0, WORKSPACE_FILE_LIMIT);
+    for (let start = 0; start < bounded.length; start += 64) {
+      await Promise.all(bounded.slice(start, start + 64).map(async (uri) => {
+        try {
+          const absolute = await validate(uri.fsPath);
+          files.push(path.relative(this.paths.root, absolute).split(path.sep).join('/'));
+        } catch (error) {
+          if (!(error instanceof WorkspacePathError)) throw error;
         }
-      }
+      }));
     }
-    return out.length > 0 ? out.join('\n') : `(no matches for "${query}")`;
+    await this.paths.canonicalRoot();
+    return files.sort();
   }
 
-  /** Current content of a workspace-relative file, or undefined if it does not exist. */
-  async readFile(relPath: string): Promise<string | undefined> {
+  /** Search every enumerated workspace file for a keyword/regex; returns ranked file:line matches. */
+  async searchCode(query: string, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    const files = await this.listFiles();
+    signal?.throwIfAborted();
+    const open = new Map<string, string>();
+    for (const doc of vscode.workspace.textDocuments ?? []) open.set(doc.uri.fsPath, '');
+    const validate = this.paths.batchValidator();
+    const read = async (rel: string): Promise<string | undefined> => this.readForSearch(rel, open, validate);
+    return searchWorkspace(files, read, query, { signal });
+  }
+
+  /**
+   * Disk read for search, without opening editor documents (opening thousands
+   * would load them into the extension host). Unsaved editor text wins. Each
+   * path is revalidated after reading; unreadable, escaping, oversized and binary
+   * files are skipped rather than failing the search.
+   */
+  private async readForSearch(
+    rel: string,
+    open: Map<string, string>,
+    validate: (absolute: string) => Promise<string>,
+  ): Promise<string | undefined> {
+    const absolute = path.join(this.paths.root, ...rel.split('/'));
     try {
-      const doc = await vscode.workspace.openTextDocument(this.uriFor(relPath));
-      return doc.getText();
+      if (open.has(absolute)) {
+        const doc = (vscode.workspace.textDocuments ?? []).find((d) => d.uri.fsPath === absolute);
+        if (doc) return doc.getText();
+      }
+      const stat = await fs.stat(absolute);
+      if (!stat.isFile() || stat.size > MAX_SEARCH_FILE_BYTES) return undefined;
+      const bytes = await fs.readFile(absolute);
+      await validate(absolute);
+      return bytes.includes(0) ? undefined : bytes.toString('utf8');
     } catch {
       return undefined;
     }
   }
 
+  private async openFile(uri: vscode.Uri): Promise<vscode.TextDocument | undefined> {
+    try {
+      return await vscode.workspace.openTextDocument(uri);
+    } catch (error) {
+      await this.paths.validateAbsolute(uri.fsPath);
+      // Binary files (images, fonts, archives) have no text form; treat them as
+      // unreadable-as-text rather than failing the whole walkthrough.
+      if (await looksBinary(uri.fsPath)) return undefined;
+      // Some hosts drop the resolver's error code. Confirm absence on disk,
+      // while preserving any explicit permission/unavailable error from the host.
+      if (error && typeof error === 'object' && 'code' in error && error.code !== undefined && !isFileNotFound(error)) throw error;
+      try {
+        await fs.stat(uri.fsPath);
+      } catch (statError) {
+        if (!isFileNotFound(statError)) throw statError;
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  /** Current content of a workspace-relative file, or undefined if it does not exist. */
+  async readFile(relPath: string): Promise<string | undefined> {
+    const uri = await this.uriFor(relPath);
+    const doc = await this.openFile(uri);
+    if (!doc) return undefined;
+    await this.paths.validateAbsolute(uri.fsPath);
+    return doc.getText();
+  }
+
   /** Open + reveal + highlight the target range. startLine/endLine are 1-based, advisory. */
   async navigateTo(relPath: string, startLine: number, endLine: number): Promise<void> {
-    const uri = this.uriFor(relPath);
-    let doc: vscode.TextDocument;
-    try {
-      doc = await vscode.workspace.openTextDocument(uri);
-    } catch {
-      // Target may not exist yet (create step) — nothing to navigate to.
-      return;
-    }
+    const uri = await this.uriFor(relPath);
+    const doc = await this.openFile(uri);
+    // Target may not exist yet (create step) — nothing to navigate to.
+    if (!doc) return;
+    await this.paths.validateAbsolute(uri.fsPath);
     // Reuse a single preview tab in the main editor column instead of piling up
     // a new permanent tab per step; keep focus on the explanation panel.
     const editor = await vscode.window.showTextDocument(doc, {
@@ -148,6 +219,7 @@ export class EditorBridge implements vscode.Disposable {
       preview: true,
       preserveFocus: true,
     });
+    await this.paths.validateAbsolute(uri.fsPath);
     const range = this.clampRange(doc, startLine, endLine);
     editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
     this.current = { uri, range };
@@ -181,6 +253,7 @@ export class EditorBridge implements vscode.Disposable {
 
   /** Open a native diff editor comparing before/after for a step. */
   async showDiff(title: string, relPath: string, beforeText: string, afterText: string): Promise<void> {
+    await this.paths.resolve(relPath);
     const [left, right] = this.diffProvider.register(relPath, beforeText, afterText);
     await vscode.commands.executeCommand('vscode.diff', left, right, title, {
       preview: true,
@@ -210,8 +283,9 @@ export class EditorBridge implements vscode.Disposable {
   }
 
   private async applyEdit(step: HydratedStep): Promise<ApplyOutcome> {
-    const uri = this.uriFor(step.primaryFile);
+    const uri = await this.uriFor(step.primaryFile);
     const doc = await vscode.workspace.openTextDocument(uri);
+    await this.paths.validateAbsolute(uri.fsPath);
     const text = doc.getText();
     const res = applyHunks(text, step.hunks ?? []);
     if (res.status === 'error') {
@@ -220,12 +294,14 @@ export class EditorBridge implements vscode.Disposable {
     const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(text.length));
     const edit = new vscode.WorkspaceEdit();
     edit.replace(uri, fullRange, res.text);
+    await this.paths.validateAbsolute(uri.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     if (!ok) {
       return { status: 'error', message: 'applyEdit returned false' };
     }
     // Persist so the change lands on disk and stays consistent with the
     // fs-based rollback store (the edit otherwise lives only in the buffer).
+    await this.paths.validateAbsolute(uri.fsPath);
     const saved = await doc.save();
     if (!saved) {
       return { status: 'error', message: 'doc.save() returned false — file not persisted' };
@@ -234,12 +310,13 @@ export class EditorBridge implements vscode.Disposable {
   }
 
   private async applyCreate(step: HydratedStep): Promise<ApplyOutcome> {
-    const uri = this.uriFor(step.primaryFile);
+    const uri = await this.uriFor(step.primaryFile);
     const edit = new vscode.WorkspaceEdit();
     edit.createFile(uri, {
       ignoreIfExists: false,
       contents: Buffer.from(step.fullFileContent ?? '', 'utf8'),
     });
+    await this.paths.validateAbsolute(uri.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     // No doc.save() needed: WorkspaceEdit.createFile with 'contents' uses the VS Code
     // filesystem API and writes directly to disk (not a buffer-level edit), so the
@@ -249,9 +326,10 @@ export class EditorBridge implements vscode.Disposable {
   }
 
   private async applyDelete(step: HydratedStep): Promise<ApplyOutcome> {
-    const uri = this.uriFor(step.primaryFile);
+    const uri = await this.uriFor(step.primaryFile);
     const edit = new vscode.WorkspaceEdit();
     edit.deleteFile(uri, { ignoreIfNotExists: true });
+    await this.paths.validateAbsolute(uri.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     // No doc.save() needed: deleteFile is a filesystem-level operation (see applyCreate comment). (Finding 6)
     return ok ? { status: 'applied' } : { status: 'error', message: 'deleteFile failed' };
@@ -261,8 +339,12 @@ export class EditorBridge implements vscode.Disposable {
     if (!step.renameTo) {
       return { status: 'error', message: 'rename step missing renameTo' };
     }
+    const source = await this.uriFor(step.primaryFile);
+    const destination = await this.uriFor(step.renameTo);
     const edit = new vscode.WorkspaceEdit();
-    edit.renameFile(this.uriFor(step.primaryFile), this.uriFor(step.renameTo), { overwrite: false });
+    edit.renameFile(source, destination, { overwrite: false });
+    await this.paths.validateAbsolute(source.fsPath);
+    await this.paths.validateAbsolute(destination.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     // No doc.save() needed: renameFile is a filesystem-level operation (see applyCreate comment). (Finding 6)
     return ok ? { status: 'applied' } : { status: 'error', message: 'renameFile failed' };
@@ -272,5 +354,20 @@ export class EditorBridge implements vscode.Disposable {
     for (const d of this.disposables) {
       d.dispose();
     }
+  }
+}
+
+/** True when the file's first 8 KB contain a NUL byte (git's binary heuristic). Unreadable → false. */
+async function looksBinary(fsPath: string): Promise<boolean> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(fsPath, 'r');
+    const buf = Buffer.alloc(8192);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead).includes(0);
+  } catch {
+    return false;
+  } finally {
+    await handle?.close();
   }
 }
