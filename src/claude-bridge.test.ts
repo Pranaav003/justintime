@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ClaudeAgentProvider, ProviderError, type QueryFn, type SdkMessage } from './claude-bridge';
 import type { OutlineStep } from './types';
+import { SetupProblemError } from './friendly-errors';
 
 /** Build a fake query() that yields the given messages and records the args it was called with. */
 function fakeQuery(messages: SdkMessage[]): { fn: QueryFn; calls: { prompt: string; options: Record<string, unknown> }[] } {
@@ -199,5 +200,43 @@ describe('progress, options, and error codes', () => {
     expect(await new ClaudeAgentProvider(fn).answerQuestion('q', 'c', { workspaceRoot: '/r' })).toBe('the answer');
     const { fn: fn2 } = fakeQuery([{ type: 'result', subtype: 'success', session_id: 's' }]);
     expect(await new ClaudeAgentProvider(fn2).answerQuestion('q', 'c', { workspaceRoot: '/r' })).toBe('');
+  });
+});
+
+describe('setup problems become friendly errors', () => {
+  it('turns a signed-out result into a SetupProblemError', async () => {
+    const { fn } = fakeQuery([
+      { type: 'assistant', error: 'authentication_failed', message: { content: [] } },
+      { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: 's' },
+    ]);
+    const err = await new ClaudeAgentProvider(fn).produceOutline('x', ctx).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SetupProblemError);
+    expect((err as SetupProblemError).kind).toBe('claude_signed_out');
+  });
+
+  it('turns a usage-limit result into a SetupProblemError that keeps the reset time', async () => {
+    const { fn } = fakeQuery([
+      { type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit · resets 3pm", session_id: 's' },
+    ]);
+    const err = await new ClaudeAgentProvider(fn).answerQuestion('q', 'c', ctx).catch((e: unknown) => e);
+    expect((err as SetupProblemError).kind).toBe('claude_usage_limit');
+    expect((err as Error).message).toContain('resets 3pm');
+  });
+
+  it('turns a missing executable into a SetupProblemError', async () => {
+    const fn: QueryFn = () => (async function* () {
+      throw new Error('Claude Code executable not found at /nope/claude. Is options.pathToClaudeCodeExecutable set?');
+    })();
+    const err = await new ClaudeAgentProvider(fn).produceOutline('x', ctx).catch((e: unknown) => e);
+    expect((err as SetupProblemError).kind).toBe('claude_missing');
+  });
+
+  it('reports the text of an unclassified error result instead of a schema complaint', async () => {
+    const { fn } = fakeQuery([
+      { type: 'result', subtype: 'success', is_error: true, result: 'Something odd happened', session_id: 's' },
+    ]);
+    const err = await new ClaudeAgentProvider(fn).produceOutline('x', ctx).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toContain('Something odd happened');
   });
 });

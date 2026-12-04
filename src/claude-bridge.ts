@@ -11,6 +11,7 @@ import {
   buildExplainPrompt,
   buildChatPrompt,
 } from './prompt-templates';
+import { classifyClaudeFailure, claudeSetupError, SetupProblemError } from './friendly-errors';
 
 /**
  * ClaudeAgentProvider — the MVP PlanProvider, wrapping the Claude Agent SDK's
@@ -25,6 +26,7 @@ export interface SdkResultMessage {
   subtype: string; // 'success' | 'error_max_structured_output_retries' | ...
   structured_output?: unknown;
   result?: string; // free-text final answer (when no outputFormat is set)
+  is_error?: boolean;
   session_id?: string;
 }
 export type SdkMessage = SdkResultMessage | { type: string; [key: string]: unknown };
@@ -218,29 +220,45 @@ export class ClaudeAgentProvider implements PlanProvider {
     onProgress?: (text: string) => void,
   ): Promise<SdkResultMessage> {
     let result: SdkResultMessage | undefined;
+    let sdkError: string | undefined;
     try {
       for await (const msg of this.query({ prompt, options })) {
         if (onProgress) {
           reportProgress(msg, onProgress);
+        }
+        const assistantError = msg.type === 'assistant' ? (msg as Record<string, unknown>).error : undefined;
+        if (typeof assistantError === 'string') {
+          sdkError = assistantError;
         }
         if (msg.type === 'result') {
           result = msg as SdkResultMessage;
         }
       }
     } catch (err) {
-      if (err instanceof ProviderError) {
+      if (err instanceof ProviderError || err instanceof SetupProblemError) {
         throw err;
       }
-      throw new ProviderError(err instanceof Error ? err.message : String(err), 'sdk_error');
+      const text = err instanceof Error ? err.message : String(err);
+      const kind = classifyClaudeFailure(text, sdkError);
+      if (kind) throw claudeSetupError(kind, text);
+      throw new ProviderError(text, 'sdk_error');
     }
     if (!result) {
       throw new ProviderError('SDK stream ended without a result message', 'no_result');
+    }
+    if (result.is_error === true || result.subtype !== 'success') {
+      const text = typeof result.result === 'string' ? result.result : '';
+      const kind = classifyClaudeFailure(text, sdkError);
+      if (kind) throw claudeSetupError(kind, text);
     }
     if (result.subtype !== 'success') {
       if (result.subtype === 'error_max_structured_output_retries') {
         throw new ProviderError('Model could not satisfy the output schema after retries', 'max_retries');
       }
       throw new ProviderError(`SDK returned error subtype '${result.subtype}'`, 'sdk_error');
+    }
+    if (result.is_error === true) {
+      throw new ProviderError(`Claude returned an error: ${result.result || 'no details'}`, 'sdk_error');
     }
     return result;
   }

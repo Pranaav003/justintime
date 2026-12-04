@@ -90,6 +90,27 @@ describe('locateSnippet', () => {
   it('returns undefined when the snippet is not present (falls back to advisory lines)', () => {
     expect(locateSnippet(file, 'no.such.code();')).toBeUndefined();
   });
+
+  it('tolerates a snippet whose leading indentation was dropped', () => {
+    expect(locateSnippet(file, 'return cart;')).toEqual({ startLine: 3, endLine: 3 });
+    expect(locateSnippet(file, 'cart.total += item.price;\n  return cart;\n')).toEqual({ startLine: 2, endLine: 3 });
+  });
+
+  it('tolerates collapsed internal whitespace and surrounding blank lines', () => {
+    const text = 'a\nconst  x =   1;\nb\n';
+    expect(locateSnippet(text, '\nconst x = 1;\n\n')).toEqual({ startLine: 2, endLine: 2 });
+  });
+
+  it('chooses the repeated match nearest the advisory line', () => {
+    const text = ['function a() {', '  return x;', '}', 'function b() {', '  return x;', '}'].join('\n');
+    expect(locateSnippet(text, 'return x;', 5)).toEqual({ startLine: 5, endLine: 5 });
+    expect(locateSnippet(text, 'return x;', 1)).toEqual({ startLine: 2, endLine: 2 });
+    expect(locateSnippet(text, 'return x;')).toBeUndefined();
+  });
+
+  it('keeps edit anchoring strict about indentation', () => {
+    expect(findAnchor(file, hunk({ oldText: 'return cart;' })).status).toBe('not_found');
+  });
 });
 
 describe('applyHunks', () => {
@@ -151,6 +172,86 @@ describe('applyHunks', () => {
     expect(r.status).toBe('ok');
     if (r.status === 'ok') {
       expect(r.text).toBe(['function checkout() {', '  return cart;', '}'].join('\n'));
+    }
+  });
+});
+
+describe('findAnchor — context that skips lines (models drop comments between context and oldText)', () => {
+  // Shape of a real Claude hydration against vscode-demo fuzzyScorer.ts (2026-12-03):
+  // contextBefore = lines 515-517, oldText starts at 525 — the comment block between was skipped.
+  const tabbed = [
+    '\t\t\tconst labelPrefixMatch = matchesPrefix(query.normalized, label);',
+    '\t\t\tlet baseScore: number;',
+    '\t\t\tif (labelPrefixMatch) {',
+    '\t\t\t\tbaseScore = LABEL_PREFIX_SCORE_THRESHOLD;',
+    '',
+    '\t\t\t\t// We give another boost to labels that are short',
+    '\t\t\t\tconst prefixLengthBoost = Math.round((query.normalized.length / label.length) * 100);',
+    '\t\t\t\tbaseScore += prefixLengthBoost;',
+    '\t\t\t} else {',
+    '\t\t\t\tbaseScore = LABEL_SCORE_THRESHOLD;',
+    '\t\t\t}',
+  ].join('\n');
+
+  it('anchors on a unique oldText when contextBefore is not contiguous with it', () => {
+    const r = findAnchor(
+      tabbed,
+      hunk({
+        contextBefore: '\t\t\tconst labelPrefixMatch = matchesPrefix(query.normalized, label);\n\t\t\tlet baseScore: number;\n\t\t\tif (labelPrefixMatch) {',
+        oldText: '\t\t\t\tconst prefixLengthBoost = Math.round((query.normalized.length / label.length) * 100);\n\t\t\t\tbaseScore += prefixLengthBoost;',
+        newText: '\t\t\t\tbaseScore += 2 * Math.round((query.normalized.length / label.length) * 100);',
+        contextAfter: '\t\t\t} else {',
+      }),
+    );
+    expect(r).toEqual({
+      status: 'ok',
+      startLine: 6,
+      endLineExclusive: 8,
+      replacementLines: ['\t\t\t\tbaseScore += 2 * Math.round((query.normalized.length / label.length) * 100);'],
+    });
+  });
+
+  it('anchors when contextAfter is not contiguous with oldText', () => {
+    const r = findAnchor(
+      tabbed,
+      hunk({ oldText: '\t\t\t\tbaseScore = LABEL_PREFIX_SCORE_THRESHOLD;', newText: 'X', contextAfter: '\t\t\t} else {' }),
+    );
+    expect(r).toMatchObject({ status: 'ok', startLine: 3, endLineExclusive: 4 });
+  });
+
+  it('uses nearby (non-contiguous) context to pick between repeated oldText occurrences', () => {
+    const f = ['function a() {', '  // note', '  x();', '}', 'function b() {', '  // note', '  x();', '}'].join('\n');
+    const r = findAnchor(f, hunk({ contextBefore: 'function b() {', oldText: '  x();', newText: '  y();', contextAfter: '' }));
+    expect(r).toMatchObject({ status: 'ok', startLine: 6, endLineExclusive: 7 });
+  });
+
+  it('stays ambiguous when gapped context cannot single out a repeated oldText', () => {
+    const f = ['function a() {', '  // note', '  x();', '}', 'function b() {', '  // note', '  x();', '}'].join('\n');
+    const r = findAnchor(f, hunk({ contextBefore: 'function zzz() {', oldText: '  x();', newText: '  y();' }));
+    expect(r.status).toBe('ambiguous');
+  });
+
+  it('stays not_found when oldText itself is absent, whatever the context', () => {
+    const r = findAnchor(tabbed, hunk({ contextBefore: '\t\t\tif (labelPrefixMatch) {', oldText: '\t\t\t\tnotInFile();', newText: 'X' }));
+    expect(r.status).toBe('not_found');
+  });
+
+  it('does not relax a pure insertion (empty oldText) whose context is not adjacent', () => {
+    const r = findAnchor(
+      tabbed,
+      hunk({ contextBefore: '\t\t\tif (labelPrefixMatch) {', oldText: '', newText: 'X', contextAfter: '\t\t\t} else {' }),
+    );
+    expect(r.status).toBe('not_found');
+  });
+
+  it('applyHunks applies the gapped-context hunk at the right place', () => {
+    const r = applyHunks(tabbed, [
+      hunk({ contextBefore: '\t\t\tif (labelPrefixMatch) {', oldText: '\t\t\t\tbaseScore += prefixLengthBoost;', newText: '\t\t\t\tbaseScore += 2 * prefixLengthBoost;' }),
+    ]);
+    expect(r.status).toBe('ok');
+    if (r.status === 'ok') {
+      expect(r.text.split('\n')[7]).toBe('\t\t\t\tbaseScore += 2 * prefixLengthBoost;');
+      expect(r.text.split('\n')).toHaveLength(11);
     }
   });
 });

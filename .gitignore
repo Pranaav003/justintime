@@ -7,3 +7,5 @@ dist-smoke/
 coverage/
 *.log
 .DS_Store
+eval/
+dist-eval/

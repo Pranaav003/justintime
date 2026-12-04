@@ -1,68 +1,91 @@
 # JustInTime
 
-**AI-guided, step-by-step code walkthroughs for VS Code.** Describe a problem; JustInTime uses Claude to decompose it into ordered steps, navigate you to each change, explain *what* it does (the pattern) and *why here* (this codebase), show a diff, and wait for your **Apply & Next** before landing anything.
+JustInTime walks you through your own code inside VS Code, one step at a time.
 
-Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk). Unlike autonomous "rewrite five files at once" agents, JustInTime keeps you in the loop and teaches the code as you change it.
+Ask a question about a project and it opens each file that matters, highlights the lines and explains what they do and why they are there. Or describe a bug and it plans a fix as a short list of steps, showing each change as a diff that only lands when you click **Apply & Next**.
 
-## How it works
+It works with Claude (recommended), OpenAI, Ollama, any OpenAI-compatible endpoint, and the Codex CLI.
 
-1. **Outline first.** Claude analyzes your codebase read-only and returns a lightweight, dependency-ordered plan — shown immediately.
-2. **Lazy hydration.** Just before each step, JustInTime asks Claude for that step's concrete diff *against the current file state*, anchored by surrounding context rather than fragile line numbers. This is why it's immune to line-drift and to its own prior edits shifting later steps — the "just in time" in the name.
-3. **Gated apply.** Each change is a gate: navigate → explain (twice) → diff → **Apply & Next** / **Skip** / **Pause**. Every applied change is snapshotted for a crash-proof **Revert All**.
+![The JustInTime panel on step 2 of a Solve walkthrough: the file location, an explanation of the change, a diff preview and the Apply & Next button](docs/images/justintime-panel-dark.png)
+
+## Install
+
+**From a .vsix file:** download `justintime-1.0.0.vsix` from the [latest release](https://github.com/Pranaav003/justintime/releases/latest), then either
+
+- in VS Code, open the Extensions view, click the `…` menu at the top, choose **Install from VSIX…** and pick the file, or
+- run `code --install-extension justintime-1.0.0.vsix`
+
+**From the Marketplace:** search for **JustInTime** in the Extensions view.
+
+JustInTime needs VS Code 1.95 or newer and an open folder.
+
+## Quick start
+
+1. **Pick a provider.** If you already use Claude Code and are signed in, there is nothing to do. Otherwise run **JustInTime: Choose Provider** from the Command Palette. The **Get Started** page (Help → Welcome, or **JustInTime: Get Started**) walks through the same steps.
+2. **Explain.** Click **JustInTime** in the status bar (or press `⌘⌥J` on a Mac, `Ctrl+Alt+J` elsewhere), choose **Explain** and ask something like *"How does a request get from the router to the database?"*. Use **Next** to move through the steps, and type a follow-up question under any step. Explain never edits files.
+3. **Solve.** Start again, choose **Solve** and describe a bug or a small change, for example *"The average is NaN when the list is empty"*. Each step opens the file, explains the change and shows a diff. Click **Apply & Next** to write it, **Skip** to leave it out, or **Pause** to stop for a while.
+
+If you change your mind, **JustInTime: Revert All Applied Changes** puts every file JustInTime edited back the way it was, even after VS Code restarts.
 
 ## Providers
 
-JustInTime is built for Claude but works with any model. Run **“JustInTime: Set Provider & API Key”** to pick one and store credentials (in VS Code SecretStorage):
+Run **JustInTime: Choose Provider** to switch. API keys are kept in VS Code's secret storage.
 
-- **Claude (Agent SDK)** — default, first-class. Uses your `claude` login or `ANTHROPIC_API_KEY`; gets read-only codebase tools for free.
-- **OpenAI** — `api.openai.com`; needs an API key + model (e.g. `gpt-4o`).
-- **Ollama** — local `localhost:11434`; usually no key, just a model (e.g. `llama3.1`).
-- **Custom** — any OpenAI-compatible `/v1` endpoint (base URL + key + model).
+| Provider | What you need |
+|---|---|
+| **Claude** (default, recommended) | [Claude Code](https://code.claude.com/docs/en/setup) installed and signed in. JustInTime runs your installed `claude` command, so it uses your existing Claude plan. You can paste an Anthropic API key instead. |
+| **OpenAI** | An API key and a model, for example `gpt-4o`. |
+| **Ollama** | Ollama running on your machine and an installed model, for example `llama3.1`. No key. |
+| **Other OpenAI-compatible endpoint** | A base URL ending in `/v1`, an API key and a model. |
+| **Codex CLI** | The Codex CLI installed and signed in with ChatGPT (macOS or Linux). No API key. Defaults to `gpt-6-sol`. |
 
-Non-Claude providers explore the code via a `read_files` tool loop (they don't have Claude's built-in file tools), so quality depends on the model. Verified against a local **Ollama** `llama3.1:8b`: outlines work well; **small (~8B) models are marginal at producing exact diff hunks in Solve mode** (a mismatch surfaces as a conflict, never a bad edit) — use **Explain mode** or a stronger model (GPT-4o, a large coder model, or Claude) for reliable Solve. The extension is forgiving of weak output: fuzzy file-path resolution, defaulted identity fields, and a validate-and-retry loop.
+If Claude Code is missing, signed out or out of usage, JustInTime says so and offers to open the provider picker.
 
-## Requirements
+## FAQ
 
-- **For Claude:** the Claude Code CLI (`claude`) installed and authenticated — JustInTime uses your existing login (or `ANTHROPIC_API_KEY`) and your installed CLI rather than bundling one. Install from https://code.claude.com and run `claude` once to log in.
-- **For OpenAI/Ollama/custom:** an API key (or a running Ollama) and a model name, set via the command above.
+**Where does my code go?**
+To the provider you picked, and nowhere else. JustInTime has no server and collects no telemetry. With Ollama, everything stays on your machine. Claude reads your files with read-only tools. For the other providers, JustInTime reads the files the model asks for and sends them along.
 
-## Two modes
+**What does it cost?**
+JustInTime is free and open source (MIT). Model usage is billed by your provider: your Claude plan or Anthropic API key, your OpenAI account, or your ChatGPT plan for Codex. Ollama is free.
 
-Pick explicitly — JustInTime never guesses whether you want changes:
+**Which model should I use?**
+Claude gives the most complete explanations. In our tests on the VS Code source (about 21,000 files), Claude's walkthroughs covered 94% of the key facts we checked for, and Codex's covered 65%. Local models through Ollama work, but small ones lose track on larger projects. To pin a model, set `justintime.model`.
 
-- **Solve** — proposes gated code changes, step by step (Apply / Skip each).
-- **Explain** — *read-only.* Walks you through the relevant code and explains it (concept + this codebase), with a **Next** button and no diffs. It cannot modify anything.
+**Can it change my code without asking?**
+No. Explain is read-only. In Solve, each change is shown as a diff first and only written when you click **Apply & Next**.
+
+**Does it work on big projects?**
+Yes. It searches the whole workspace rather than a sample. On very large folders, analysis can take a few minutes; raise `justintime.analysisTimeoutSeconds` if it times out.
 
 ## Commands
 
-- **JustInTime: Start Walkthrough** — pick Solve or Explain, then describe your problem/question
-- **JustInTime: Explain (read-only)** / **JustInTime: Solve** — skip the picker
-- **Pause / Resume / Skip Step / Revert All**
-- **Set Anthropic API Key** — store a key in VS Code SecretStorage (only needed if you don't use a `claude` login)
+| Command | What it does |
+|---|---|
+| JustInTime: New Walkthrough | Pick Explain or Solve, then type your question or problem |
+| JustInTime: Explain Code (read-only) | Start an Explain walkthrough |
+| JustInTime: Solve a Problem | Start a Solve walkthrough |
+| JustInTime: Pause / Resume / Skip Step | Control the current walkthrough |
+| JustInTime: Revert All Applied Changes | Restore every file JustInTime edited |
+| JustInTime: Choose Provider | Pick a provider and, if needed, an API key and model |
+| JustInTime: Get Started | Open the getting-started page |
 
 ## Settings
 
-| Setting | Default | Description |
+| Setting | Default | |
 |---|---|---|
-| `justintime.diffStyle` | `inline` | Diff display mode (`inline` / `split`) |
-| `justintime.autoNavigate` | `true` | Open + scroll to the target file each step |
-| `justintime.showPrerequisites` | `true` | Show the prerequisites section |
-| `justintime.highlightColor` | `rgba(88,166,255,0.15)` | Target range highlight (translucent; calm blue by default) |
-| `justintime.maxSteps` | `30` | Max steps per walkthrough |
-| `justintime.model` | *(blank)* | Pin a Claude model (blank = your default) |
-| `justintime.claudeExecutable` | *(blank)* | Path to `claude` (blank = auto-detect on PATH) |
+| `justintime.provider` | `claude-agent-sdk` | Which provider runs walkthroughs |
+| `justintime.model` | blank | Pin a model. Blank uses the provider's default |
+| `justintime.claudeExecutable` | blank | Path to `claude` if JustInTime can't find it |
+| `justintime.codexExecutable` | blank | Path to `codex` if JustInTime can't find it |
+| `justintime.autoNavigate` | `true` | Open and scroll to the file for each step |
+| `justintime.maxSteps` | `30` | Most steps in one walkthrough |
+| `justintime.analysisTimeoutSeconds` | `600` | Give up after this long (0 = never) |
+| `justintime.highlightColor` | light blue | Highlight for the lines a step is about |
 
-## Development
+## Feedback
 
-```bash
-npm install
-npm test            # unit + integration (vitest)
-npm run build       # esbuild -> dist/
-npm run test:e2e    # full walkthrough in a headless VS Code Extension Host
-npm run smoke       # real-Claude provider check (needs ANTHROPIC_API_KEY)
-```
-
-Press **F5** ("Run JustInTime Extension") to try it in a dev Extension Host.
+Bugs and ideas: [GitHub issues](https://github.com/Pranaav003/justintime/issues). Building from source and design notes are in [docs/ENGINEERING.md](docs/ENGINEERING.md).
 
 ## License
 
