@@ -1,0 +1,12 @@
+[
+  {"file": "src/vs/base/common/numbers.ts", "title": "Reject inverted bounds in clamp", "task": "Make clamp throw a RangeError when min is greater than max."},
+  {"file": "src/vs/base/common/date.ts", "title": "Never report negative remaining time", "task": "In getRemainingTimeInSeconds, return 0 instead of a negative number when the expiry time has already passed."},
+  {"file": "src/vs/base/common/arrays.ts", "title": "Fast path for empty binary searches", "task": "In binarySearch2, return -1 immediately when length is 0, before the loop."},
+  {"file": "src/vs/base/common/fuzzyScorer.ts", "title": "Give exact filename prefix matches a bigger boost in Quick Open", "task": "In scoreItemFuzzy, when the label match is a prefix match, raise its score so prefix matches rank above other label matches."},
+  {"file": "src/vs/editor/common/model/textModel.ts", "title": "Clearer out-of-range error in getLineContent", "task": "In getLineContent, include the requested lineNumber and the model's line count in the BugIndicatingError message."},
+  {"file": "src/vs/base/common/strings.ts", "title": "Handle empty substrings in count", "task": "Make count return 0 when substr is the empty string instead of looping."},
+  {"file": "build/darwin/patch-dmg.py", "title": "Always clean up the temporary DMG", "task": "Make patch_dmg_icon delete the temporary read-write DMG even when a later hdiutil step fails, using try/finally."},
+  {"file": "build/lib/tsb/utils.ts", "title": "Fix the inertEdge typo", "task": "Rename the Graph method inertEdge to insertEdge in this file (definition and any uses in this file)."},
+  {"file": "extensions/copilot/src/extension/completions-core/vscode-node/prompt/src/test/testdata/example.py", "title": "Sorted method names", "task": "Make get_methods_of_type return the method names sorted alphabetically."},
+  {"file": "src/vs/base/common/marked/marked.js", "title": "Reject javascript: links in cleanUrl", "task": "In cleanUrl, return null when the href uses the javascript: scheme (case-insensitive, ignoring leading whitespace)."}
+]
