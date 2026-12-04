@@ -19,6 +19,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The Codex launcher only runs Node interpreters that others cannot write;
+      # the runner's tool-cache node is group-writable.
+      - name: Make the Node binary owner-writable only
+        run: ls -l "$(readlink -f "$(command -v node)")" && chmod go-w "$(readlink -f "$(command -v node)")"
       - run: npm run typecheck
       - run: npx vitest run
 
