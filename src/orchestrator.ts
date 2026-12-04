@@ -374,6 +374,12 @@ export class Orchestrator {
       }
     }
 
+    // The panel must show the file this step writes. Model navigation is advisory
+    // and may name another file; never let it relabel the write target.
+    if (hydrated.navigation.file !== hydrated.primaryFile) {
+      hydrated.navigation = { file: hydrated.primaryFile, startLine: 1, endLine: 1 };
+    }
+
     this.hydratedByStep.set(step.stepNumber, hydrated);
     this.beforeTextByStep.set(step.stepNumber, before);
 
@@ -436,7 +442,7 @@ export class Orchestrator {
       stepNumber: step.stepNumber,
       totalSteps: total,
       title: step.title,
-      locationLabel: `${nav.file}:${nav.startLine}-${nav.endLine}`,
+      locationLabel: locationLabel(nav, hydrated),
       locationFile: nav.file,
       locationLine: nav.startLine,
       genericMarkdown: step.genericExplanation,
@@ -711,5 +717,19 @@ export class Orchestrator {
       return; // e.g. the completion-screen revert placeholder
     }
     await this.editor.navigateTo(file, line || 1, line || 1);
+  }
+}
+
+/** Label for the step's location; for Solve it names every path the step writes. */
+function locationLabel(nav: { file: string; startLine: number; endLine: number }, hydrated?: HydratedStep): string {
+  switch (hydrated?.changeKind) {
+    case 'create':
+      return `New file: ${hydrated.primaryFile}`;
+    case 'delete':
+      return `Delete: ${hydrated.primaryFile}`;
+    case 'rename':
+      return `Rename: ${hydrated.primaryFile} → ${hydrated.renameTo ?? ''}`;
+    default:
+      return `${nav.file}:${nav.startLine}-${nav.endLine}`;
   }
 }

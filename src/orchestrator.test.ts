@@ -849,3 +849,73 @@ describe('setup problems', () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe('Solve panel shows the file a step writes', () => {
+  function withHydrated(hydrated: Partial<HydratedStep>) {
+    const t = build();
+    t.provider.hydrateStep = async (step: OutlineStep): Promise<HydratedStep> => ({
+      stepNumber: step.stepNumber,
+      primaryFile: step.targetFiles[0]!,
+      changeKind: 'edit',
+      navigation: { file: 'a.ts', startLine: 2, endLine: 2 },
+      hazards: [],
+      ...hydrated,
+    } as HydratedStep);
+    return t;
+  }
+
+  it('labels a create step with the created path, not the model-chosen navigation file', async () => {
+    const { orch, panel } = withHydrated({
+      primaryFile: '.vscode/tasks.json',
+      changeKind: 'create',
+      fullFileContent: '{"tasks":[]}',
+      navigation: { file: 'a.ts', startLine: 2, endLine: 2 },
+    });
+    await orch.start('fix it');
+    const view = panel.rendered[0]!;
+    expect(view.locationFile).toBe('.vscode/tasks.json');
+    expect(view.locationLabel).toContain('.vscode/tasks.json');
+    expect(view.locationLabel).not.toContain('a.ts');
+  });
+
+  it('labels a delete step with the deleted path', async () => {
+    const { orch, panel } = withHydrated({
+      primaryFile: 'b.ts',
+      changeKind: 'delete',
+      navigation: { file: 'a.ts', startLine: 2, endLine: 2 },
+    });
+    await orch.start('fix it');
+    const view = panel.rendered[0]!;
+    expect(view.locationFile).toBe('b.ts');
+    expect(view.locationLabel).toContain('b.ts');
+    expect(view.locationLabel).not.toContain('a.ts');
+  });
+
+  it('labels a rename step with both the source and the destination', async () => {
+    const { orch, panel } = withHydrated({
+      primaryFile: 'a.ts',
+      changeKind: 'rename',
+      renameTo: '.git/hooks/pre-commit',
+      navigation: { file: 'a.ts', startLine: 1, endLine: 1 },
+    });
+    await orch.start('fix it');
+    const view = panel.rendered[0]!;
+    expect(view.locationLabel).toContain('a.ts');
+    expect(view.locationLabel).toContain('.git/hooks/pre-commit');
+  });
+
+  it('labels an edit step whose first hunk cannot be located with the edited file', async () => {
+    const { orch, panel, editor } = withHydrated({
+      primaryFile: 'b.ts',
+      changeKind: 'edit',
+      // Pure insertion: empty oldText, so the highlight cannot be content-anchored.
+      hunks: [{ contextBefore: 'top', oldText: '', newText: 'INSERTED\n', contextAfter: 'TARGET' }],
+      navigation: { file: 'a.ts', startLine: 2, endLine: 2 },
+    });
+    await orch.start('fix it');
+    const view = panel.rendered[0]!;
+    expect(view.locationFile).toBe('b.ts');
+    expect(view.locationLabel).toContain('b.ts');
+    expect(editor.navigated.at(-1)!.file).toBe('b.ts');
+  });
+});
