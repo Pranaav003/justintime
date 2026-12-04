@@ -14,13 +14,16 @@ const ALLOWED_TAGS = [
   'h1', 'h2', 'h3', 'h4', 'h5', 'blockquote', 'a', 'span',
   'table', 'thead', 'tbody', 'tr', 'th', 'td',
 ];
-const ALLOWED_ATTR = ['href', 'class'];
+// No class or data-* attributes: the panel wires .loc-link/.dot buttons and
+// banner styles by class and data attributes, so model text must not carry them.
+const ALLOWED_ATTR = ['href'];
 
 export function renderMarkdown(md: string): string {
   const html = marked.parse(md, { async: false }) as string;
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
+    ALLOW_DATA_ATTR: false,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'link', 'meta'],
     FORBID_ATTR: ['style', 'onerror', 'onclick', 'onload', 'onmouseover', 'srcset'],
     // Allow only http(s), root-relative, and anchor hrefs — block javascript:,

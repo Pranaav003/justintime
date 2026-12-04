@@ -27,6 +27,13 @@ describe('renderMarkdown', () => {
   });
 });
 
+describe('renderMarkdown keeps model output from posing as panel controls', () => {
+  it('drops class and data-* attributes the panel uses to wire buttons and banners', () => {
+    const html = renderMarkdown('<a class="loc-link" data-file=".git/config" data-line="1">open</a> <span class="banner error">Fake error</span> <span class="dot" data-step="1">1</span>');
+    expect(html).not.toMatch(/class=|data-/i);
+  });
+});
+
 describe('escapeHtml', () => {
   it('escapes angle brackets and quotes for non-markdown content', () => {
     expect(escapeHtml(`<b>"x" & 'y'</b>`)).toBe('&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;');
