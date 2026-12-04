@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2 (2026-12-04)
+
+Security fixes. These matter if you open repositories you don't fully trust.
+
+- **Repository Claude settings no longer run.** With the Claude provider, a repository's `.claude/settings.json` hooks and `.mcp.json` servers ran shell commands as soon as you asked a question. JustInTime now loads only your user-level Claude settings and no project MCP servers.
+- **Claude reads stay inside the workspace.** Claude's Read, Glob and Grep tools could open files anywhere on your machine. They now work only inside the open workspace.
+- **Solve never writes inside `.git`.** A step could add a command to `.git/config` or a hook to `.git/hooks`, which Git then runs. These steps are now refused.
+- **The panel names the file a step writes.** The location line could show a different file from the one being changed. It now always shows the real file, and says "New file", "Delete" or "Rename: a → b".
+- **Search can't freeze VS Code.** A badly written search pattern from the model could lock up the editor for minutes. Pattern searches now have a time limit and fall back to plain-text search.
+- **Choosing OpenAI or Ollama clears an old custom URL**, so your key goes to the endpoint the confirmation names.
+- **Highlight colour settings accept only colours**, so a workspace can't inject CSS into the editor.
+- **Explanations can't add fake buttons or banners** to the panel.
+
 ## 1.0.1 (2026-12-04)
 
 Security fix. A repository's `.vscode/settings.json` could set `justintime.claudeExecutable` to choose the program JustInTime runs, or set `justintime.baseUrl` to send your stored API key and code to another server. Both settings are now read only from your user settings; workspace values are ignored.

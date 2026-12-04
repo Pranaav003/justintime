@@ -2,7 +2,7 @@
   "name": "justintime",
   "displayName": "JustInTime",
   "description": "Step-by-step walkthroughs of your own code. Ask a question and it walks you through the files that matter, or describe a bug and it proposes each change as a diff you approve. Works with Claude, OpenAI, Ollama and Codex.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "pranaaviyer",
   "icon": "media/icon.png",
   "galleryBanner": {
