@@ -1,119 +1,91 @@
 # JustInTime
 
-**AI-guided, step-by-step code walkthroughs for VS Code.** Describe a problem; JustInTime uses your selected provider to decompose it into ordered steps, navigate you to each change, explain *what* it does (the pattern) and *why here* (this codebase), show a diff, and wait for your **Apply & Next** before landing anything.
+JustInTime walks you through your own code inside VS Code, one step at a time.
 
-Supports the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk), OpenAI-compatible endpoints, and an installed Codex CLI. JustInTime keeps you in the loop and teaches the code as you change it.
+Ask a question about a project and it opens each file that matters, highlights the lines and explains what they do and why they are there. Or describe a bug and it plans a fix as a short list of steps, showing each change as a diff that only lands when you click **Apply & Next**.
 
-## How it works
+It works with Claude (recommended), OpenAI, Ollama, any OpenAI-compatible endpoint, and the Codex CLI.
 
-1. **Outline first.** Your selected provider analyzes your codebase read-only and returns a lightweight, dependency-ordered plan — shown immediately.
-2. **Lazy hydration.** Just before each step, JustInTime asks the provider for that step's concrete diff *against the current file state*, anchored by surrounding context rather than fragile line numbers. Anchors are validated before applying, so line-number drift or an earlier step's edits do not silently retarget a change — the "just in time" in the name.
-3. **Gated apply.** Each change is a gate: navigate → explain (twice) → diff → **Apply & Next** / **Skip** / **Pause**. Each file’s first preimage is durably snapshotted before applying, for an explicit **Revert All**.
+![The JustInTime panel on step 2 of a Solve walkthrough: the file location, an explanation of the change, a diff preview and the Apply & Next button](docs/images/justintime-panel-dark.png)
+
+## Install
+
+**From a .vsix file:** download `justintime-1.0.0.vsix` from the [latest release](https://github.com/Pranaav003/justintime/releases/latest), then either
+
+- in VS Code, open the Extensions view, click the `…` menu at the top, choose **Install from VSIX…** and pick the file, or
+- run `code --install-extension justintime-1.0.0.vsix`
+
+**From the Marketplace:** search for **JustInTime** in the Extensions view.
+
+JustInTime needs VS Code 1.95 or newer and an open folder.
+
+## Quick start
+
+1. **Pick a provider.** If you already use Claude Code and are signed in, there is nothing to do. Otherwise run **JustInTime: Choose Provider** from the Command Palette. The **Get Started** page (Help → Welcome, or **JustInTime: Get Started**) walks through the same steps.
+2. **Explain.** Click **JustInTime** in the status bar (or press `⌘⌥J` on a Mac, `Ctrl+Alt+J` elsewhere), choose **Explain** and ask something like *"How does a request get from the router to the database?"*. Use **Next** to move through the steps, and type a follow-up question under any step. Explain never edits files.
+3. **Solve.** Start again, choose **Solve** and describe a bug or a small change, for example *"The average is NaN when the list is empty"*. Each step opens the file, explains the change and shows a diff. Click **Apply & Next** to write it, **Skip** to leave it out, or **Pause** to stop for a while.
+
+If you change your mind, **JustInTime: Revert All Applied Changes** puts every file JustInTime edited back the way it was, even after VS Code restarts.
 
 ## Providers
 
-Run **“JustInTime: Set Provider & API Key”** to choose a provider. API keys, where needed, stay in VS Code SecretStorage:
+Run **JustInTime: Choose Provider** to switch. API keys are kept in VS Code's secret storage.
 
-- **Claude (Agent SDK)** — default, first-class. Uses your `claude` login or `ANTHROPIC_API_KEY`; gets read-only codebase tools for free.
-- **OpenAI** — `api.openai.com`; needs an API key + model (e.g. `gpt-4o`).
-- **Ollama** — local `localhost:11434`; usually no key, just a model (e.g. `llama3.1`).
-- **Custom** — any OpenAI-compatible `/v1` endpoint (base URL + key + model).
-- **Codex CLI** — your installed Codex CLI and existing ChatGPT login; uses your Codex account usage. The accepted configuration is CLI **0.156.1**, **`gpt-6-sol`**, and **medium reasoning**, with no API key needed.
+| Provider | What you need |
+|---|---|
+| **Claude** (default, recommended) | [Claude Code](https://code.claude.com/docs/en/setup) installed and signed in. JustInTime runs your installed `claude` command, so it uses your existing Claude plan. You can paste an Anthropic API key instead. |
+| **OpenAI** | An API key and a model, for example `gpt-4o`. |
+| **Ollama** | Ollama running on your machine and an installed model, for example `llama3.1`. No key. |
+| **Other OpenAI-compatible endpoint** | A base URL ending in `/v1`, an API key and a model. |
+| **Codex CLI** | The Codex CLI installed and signed in with ChatGPT (macOS or Linux). No API key. Defaults to `gpt-6-sol`. |
 
-OpenAI-compatible and Codex providers obtain source through VS Code read/search callbacks. Codex uses fresh read-only CLI completions with native commands and integrations disabled; the extension executes its file requests. Solve still waits for **Apply & Next**.
+If Claude Code is missing, signed out or out of usage, JustInTime says so and offers to open the provider picker.
 
-The Codex preset and blank-model fallback use the accepted **`gpt-6-sol` with medium reasoning**. Missing, empty, or whitespace-only Codex model settings use Sol; deliberate nonblank model overrides are preserved. Luna's medium-reasoning result of **24/25** did not meet the acceptance bar; Luna and the tested local models remain unaccepted. The overall default provider and other provider defaults are unchanged.
+## FAQ
 
-Switching from another provider to Codex CLI selects the Sol preset. Reselecting Codex preserves the effective model setting and its configuration scope. To explicitly pin the accepted model, add or update this entry in VS Code Settings (JSON), preserving your other settings:
+**Where does my code go?**
+To the provider you picked, and nowhere else. JustInTime has no server and collects no telemetry. With Ollama, everything stays on your machine. Claude reads your files with read-only tools. For the other providers, JustInTime reads the files the model asks for and sends them along.
 
-```json
-{
-  "justintime.model": "gpt-6-sol"
-}
-```
+**What does it cost?**
+JustInTime is free and open source (MIT). Model usage is billed by your provider: your Claude plan or Anthropic API key, your OpenAI account, or your ChatGPT plan for Codex. Ollama is free.
 
-A deliberate workspace model setting takes precedence over the user setting. To return to the accepted default while already using Codex, clear the effective model setting or set it to `gpt-6-sol`; reselecting Codex leaves that setting intact. The adapter fixes reasoning effort at medium; no separate reasoning setting or API key is needed for this path.
+**Which model should I use?**
+Claude gives the most complete explanations. In our tests on the VS Code source (about 21,000 files), Claude's walkthroughs covered 94% of the key facts we checked for, and Codex's covered 65%. Local models through Ollama work, but small ones lose track on larger projects. To pin a model, set `justintime.model`.
 
-## Requirements
+**Can it change my code without asking?**
+No. Explain is read-only. In Solve, each change is shown as a diff first and only written when you click **Apply & Next**.
 
-- **For Claude:** the Claude Code CLI (`claude`) installed and authenticated — JustInTime uses your existing login (or `ANTHROPIC_API_KEY`) and your installed CLI rather than bundling one. Install from https://code.claude.com and run `claude` once to log in.
-- **For OpenAI/Ollama/custom:** an API key (or a running Ollama) and a model name, set via the command above.
-- **For Codex CLI:** macOS or Linux with Codex CLI installed and signed in through ChatGPT. Tested with CLI `0.156.1`. If discovery fails, set the machine-level `justintime.codexExecutable` to its absolute path; workspace overrides are ignored.
-
-## Two modes
-
-Pick explicitly — JustInTime never guesses whether you want changes:
-
-- **Solve** — proposes gated code changes, step by step (Apply / Skip each).
-- **Explain** — *read-only.* Walks you through the relevant code and explains it (concept + this codebase), with a **Next** button and no diffs. It cannot modify anything.
+**Does it work on big projects?**
+Yes. It searches the whole workspace rather than a sample. On very large folders, analysis can take a few minutes; raise `justintime.analysisTimeoutSeconds` if it times out.
 
 ## Commands
 
-- **JustInTime: Start Walkthrough** — pick Solve or Explain, then describe your problem/question
-- **JustInTime: Explain (read-only)** / **JustInTime: Solve** — skip the picker
-- **Pause / Resume / Skip Step / Revert All**
-- **JustInTime: Set Provider & API Key** — choose a provider; store an API key when that provider needs one
-
-## Walkthrough panel
-
-The panel follows VS Code's fonts and theme colors, including light, dark, and high-contrast themes. Numbered step buttons show progress and let you review prepared steps with the keyboard. Explanations, file locations, and the proposed change have separate sections; long code scrolls within its own region.
-
-Follow-up questions have a labelled field and an explicit Send button. Drafts stay with their step when you review another step and return. Explain and review remain read-only; Solve requires **Apply & Next** for each change. A submitted action stays disabled until the next state arrives. If a step fails or conflicts, the panel shows the reason and directs you to start a new walkthrough rather than offering an unsupported retry.
-
-The interface refresh uses [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) guidance adapted to a native VS Code panel.
-
-## Workspace recovery and cancellation
-
-Editor operations, repository maps, provider read/search callbacks, and recovery targets use the **first workspace folder**. Paths are revalidated at I/O boundaries, including symlink targets; outside targets are rejected. These checks do not provide an operating-system sandbox against an external process racing the final filesystem check.
-
-**Revert All is workspace-wide.** It restores the earliest outstanding preimage of each file across successive walkthroughs, even after the panel closes or VS Code restarts. Starting the extension never automatically restores files. Recovery uses the same serialized queue as snapshot-plus-apply, so an already-entered edit settles before recovery runs. Failed restores remain available for retry; successfully restored entries retire. Legacy session snapshot directories are left untouched.
-
-Snapshots capture unsaved editor text when present. Revert restores that text into open documents and saves it to disk, preserving the user's pre-change text and preventing a later save from bringing generated text back.
-
-Cancel permanently ends the current walkthrough. Closing/replacing its panel or deactivating the extension aborts pending provider work silently; late answers, progress, and retained read/search callbacks cannot continue the old walkthrough. An editor mutation already underway remains recoverable. Pause and review remain reversible within a live walkthrough.
+| Command | What it does |
+|---|---|
+| JustInTime: New Walkthrough | Pick Explain or Solve, then type your question or problem |
+| JustInTime: Explain Code (read-only) | Start an Explain walkthrough |
+| JustInTime: Solve a Problem | Start a Solve walkthrough |
+| JustInTime: Pause / Resume / Skip Step | Control the current walkthrough |
+| JustInTime: Revert All Applied Changes | Restore every file JustInTime edited |
+| JustInTime: Choose Provider | Pick a provider and, if needed, an API key and model |
+| JustInTime: Get Started | Open the getting-started page |
 
 ## Settings
 
-| Setting | Default | Description |
+| Setting | Default | |
 |---|---|---|
-| `justintime.diffStyle` | `inline` | Diff display mode (`inline` / `split`) |
-| `justintime.autoNavigate` | `true` | Open + scroll to the target file each step |
-| `justintime.showPrerequisites` | `true` | Show the prerequisites section |
-| `justintime.highlightColor` | `rgba(88,166,255,0.15)` | Target range highlight (translucent; calm blue by default) |
-| `justintime.maxSteps` | `30` | Max steps per walkthrough |
-| `justintime.model` | *(blank)* | Pin the provider model; blank Codex model uses accepted `gpt-6-sol` |
-| `justintime.claudeExecutable` | *(blank)* | Path to `claude` (blank = auto-detect on PATH) |
+| `justintime.provider` | `claude-agent-sdk` | Which provider runs walkthroughs |
+| `justintime.model` | blank | Pin a model. Blank uses the provider's default |
+| `justintime.claudeExecutable` | blank | Path to `claude` if JustInTime can't find it |
+| `justintime.codexExecutable` | blank | Path to `codex` if JustInTime can't find it |
+| `justintime.autoNavigate` | `true` | Open and scroll to the file for each step |
+| `justintime.maxSteps` | `30` | Most steps in one walkthrough |
+| `justintime.analysisTimeoutSeconds` | `600` | Give up after this long (0 = never) |
+| `justintime.highlightColor` | light blue | Highlight for the lines a step is about |
 
-## Development
+## Feedback
 
-Use Node.js 22.13+ within the 22.x line, or Node.js 24 or newer, for the development dependencies.
-
-```bash
-npm ci              # install locked dependencies
-npm run verify      # typecheck, tests, baseline ratchet, and both bundles
-npm test            # unit + integration (vitest)
-npm run build       # esbuild -> dist/
-npm run test:e2e     # two isolated VS Code hosts: walkthroughs then explicit recovery
-npm run coverage    # V8 coverage under the paired Vitest toolchain
-npm audit           # complete dependency advisory check
-npm run smoke       # real-Claude provider check (needs ANTHROPIC_API_KEY)
-```
-
-The E2E runner copies the fixture into a disposable two-root workspace and uses an isolated profile. It launches a prepare host and a fresh recovery host with shared recovery storage, then removes temporary workspace/profile artifacts in `finally`. Tests cover first-root scope, traversal/symlink rejection, dirty buffers, cancellation, panel closure, repeated edits, and explicit recovery after restart. The runner uses the current `@vscode/test-electron` macOS `Code` executable resolver. A display and a downloadable VS Code build are required.
-
-Development dependencies use paired Vitest/coverage 4.1.12. The narrow `minimatch` override is scoped to `@vscode/vsce`; it was checked against packaging glob cases and a dependency-inclusive VSIX build. Project `.npmrc` enables peer dependency resolution so `npm ci` includes the SDK's required peers.
-
-Press **F5** ("Run JustInTime Extension") to try it in a dev Extension Host.
-
-## Validation
-
-Current source checks pass `npm run typecheck`, `npm test` (**600 tests across 21 files**), and `npm run baseline`. The suite includes 23 added Codex default/reselection checks and the 15 baseline failure-reporting regressions from the preceding cleanup. The historical accepted provider evidence below remains distinct from these current source checks.
-
-The accepted provider run used **Codex CLI 0.156.1 with the existing ChatGPT login, GPT-6 Sol, and medium reasoning**. That `npm run verify` passed **562 automated tests across 20 test files**, TypeScript checking, the baseline check, and both bundles. Independent semantic audits passed **25/25 frozen accuracy cases** and **5/5 actual installed VS Code interactions**: Explain, promise-identity chat, numeric exception chat, Solve/Apply, and Revert.
-
-Actual Apply changed only the proposed fixture file and passed all four runtime assertions. Revert restored all ten original JavaScript filenames and hashes, and all nine original runtime tests passed. The accepted root, VSIX, and installed extension bundles were byte-identical. The extension source remains local and uncommitted; the VSIX is installed locally and has not been published to the Marketplace. See the [acceptance record](docs/superpowers/plans/2026-11-12-local-accuracy.md) for the final report and evidence locations.
-
-These results cover the tested source and inputs; test-matrix success does not guarantee every model response. Local models and Luna remain unaccepted. OpenAI API-key testing is explicitly deferred; the accepted Codex path uses the existing ChatGPT login without an API key.
+Bugs and ideas: [GitHub issues](https://github.com/Pranaav003/justintime/issues). Building from source and design notes are in [docs/ENGINEERING.md](docs/ENGINEERING.md).
 
 ## License
 

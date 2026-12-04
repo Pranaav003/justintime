@@ -1,19 +1,43 @@
 {
   "name": "justintime",
   "displayName": "JustInTime",
-  "description": "AI-guided, step-by-step code walkthroughs. Claude decomposes a problem into gated steps, navigates you to each change, explains it, and waits for your approval.",
-  "version": "0.3.8",
+  "description": "Step-by-step walkthroughs of your own code. Ask a question and it walks you through the files that matter, or describe a bug and it proposes each change as a diff you approve. Works with Claude, OpenAI, Ollama and Codex.",
+  "version": "1.0.0",
   "publisher": "pranaaviyer",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1e1e1e",
+    "theme": "dark"
+  },
+  "keywords": [
+    "code walkthrough",
+    "explain code",
+    "code tour",
+    "onboarding",
+    "learn codebase",
+    "claude",
+    "ai",
+    "step by step",
+    "diff",
+    "codex",
+    "ollama"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Pranaav003/justintime.git"
   },
+  "homepage": "https://pranaav003.github.io/justintime/",
+  "bugs": {
+    "url": "https://github.com/Pranaav003/justintime/issues"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
   "categories": [
+    "AI",
     "Education",
+    "Programming Languages",
     "Other"
   ],
   "main": "./dist/extension.js",
@@ -24,35 +48,48 @@
     "commands": [
       {
         "command": "justintime.start",
-        "title": "JustInTime: Start Walkthrough"
+        "title": "New Walkthrough",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.explain",
-        "title": "JustInTime: Explain (read-only)"
+        "title": "Explain Code (read-only)",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.solve",
-        "title": "JustInTime: Solve"
+        "title": "Solve a Problem",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.pause",
-        "title": "JustInTime: Pause"
+        "title": "Pause",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.resume",
-        "title": "JustInTime: Resume"
+        "title": "Resume",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.skip",
-        "title": "JustInTime: Skip Step"
+        "title": "Skip Step",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.revertAll",
-        "title": "JustInTime: Revert All"
+        "title": "Revert All Applied Changes",
+        "category": "JustInTime"
       },
       {
         "command": "justintime.setApiKey",
-        "title": "JustInTime: Set Provider & API Key"
+        "title": "Choose Provider",
+        "category": "JustInTime"
+      },
+      {
+        "command": "justintime.getStarted",
+        "title": "Get Started",
+        "category": "JustInTime"
       }
     ],
     "keybindings": [
@@ -60,6 +97,48 @@
         "command": "justintime.start",
         "key": "ctrl+alt+j",
         "mac": "cmd+alt+j"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "justintime.gettingStarted",
+        "title": "Get started with JustInTime",
+        "description": "Pick a model provider, then try an Explain and a Solve walkthrough.",
+        "steps": [
+          {
+            "id": "chooseProvider",
+            "title": "Choose a provider",
+            "description": "JustInTime uses Claude Code by default. If you use OpenAI, Ollama or Codex instead, pick it here.\n[Choose Provider](command:justintime.setApiKey)",
+            "media": {
+              "markdown": "media/walkthrough/provider.md"
+            },
+            "completionEvents": [
+              "onCommand:justintime.setApiKey"
+            ]
+          },
+          {
+            "id": "tryExplain",
+            "title": "Ask about your code",
+            "description": "Open a project and ask a question about it. Explain mode only reads files.\n[Explain Code](command:justintime.explain)",
+            "media": {
+              "markdown": "media/walkthrough/explain.md"
+            },
+            "completionEvents": [
+              "onCommand:justintime.explain"
+            ]
+          },
+          {
+            "id": "trySolve",
+            "title": "Fix something, one step at a time",
+            "description": "Describe a bug or a small change. Each edit is shown as a diff and only lands when you click Apply & Next.\n[Solve a Problem](command:justintime.solve)",
+            "media": {
+              "markdown": "media/walkthrough/solve.md"
+            },
+            "completionEvents": [
+              "onCommand:justintime.solve"
+            ]
+          }
+        ]
       }
     ],
     "configuration": {
@@ -82,7 +161,7 @@
             "Installed Codex CLI using your existing Codex login (default model: gpt-6-sol)."
           ],
           "default": "claude-agent-sdk",
-          "description": "Model provider backend. Use 'JustInTime: Set Provider & API Key' to configure. Claude is first-class; OpenAI/Ollama/custom use an OpenAI-compatible endpoint."
+          "description": "Which model runs your walkthroughs. Use the \"JustInTime: Choose Provider\" command to set this up."
         },
         "justintime.model": {
           "type": "string",
@@ -155,6 +234,7 @@
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
+    "vscode:prepublish": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

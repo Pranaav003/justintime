@@ -4,7 +4,7 @@ import type { PlanProvider } from './plan-source';
 const fake = vi.hoisted(() => ({
   commands: new Map<string, () => unknown>(),
   panels: [] as { close: () => void; disposed: number }[],
-  orchestrators: [] as { dispose: ReturnType<typeof vi.fn>; start: ReturnType<typeof vi.fn>; provider: PlanProvider }[],
+  orchestrators: [] as { dispose: ReturnType<typeof vi.fn>; start: ReturnType<typeof vi.fn>; provider: PlanProvider; opts: { onSetupProblem?: (p: unknown) => void } }[],
   config: new Map<string, unknown>(),
   userConfig: new Map<string, unknown>(),
   folderConfig: new Map<string, unknown>(),
@@ -21,6 +21,9 @@ const fake = vi.hoisted(() => ({
   errors: vi.fn(),
   init: vi.fn(),
   revert: vi.fn(),
+  exec: vi.fn(),
+  open: vi.fn(),
+  locate: vi.fn(),
 }));
 vi.mock('vscode', () => ({
   workspace: {
@@ -43,14 +46,19 @@ vi.mock('vscode', () => ({
     showQuickPick: fake.pick,
     showInputBox: fake.input,
   },
-  commands: { registerCommand: (name: string, fn: () => unknown) => { fake.commands.set(name, fn); return { dispose() {} }; } },
+  commands: {
+    registerCommand: (name: string, fn: () => unknown) => { fake.commands.set(name, fn); return { dispose() {} }; },
+    executeCommand: fake.exec,
+  },
+  env: { openExternal: fake.open },
+  Uri: { parse: (value: string) => ({ value }) },
   StatusBarAlignment: { Left: 1 },
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 }));
 vi.mock('./orchestrator', () => ({ Orchestrator: class {
   dispose = vi.fn();
   start = vi.fn(async () => {});
-  constructor(readonly provider: PlanProvider) { fake.orchestrators.push(this); }
+  constructor(readonly provider: PlanProvider, _e: unknown, _p: unknown, _r: unknown, readonly opts: { onSetupProblem?: (p: unknown) => void }) { fake.orchestrators.push(this); }
   getState() { return { phase: 'waiting_for_apply' }; }
 } }));
 vi.mock('./editor-bridge', () => ({ EditorBridge: class { dispose() {} } }));
@@ -68,6 +76,7 @@ vi.mock('./claude-bridge', () => ({ ClaudeAgentProvider: class {
   constructor(query: unknown, config: unknown) { fake.claude(query, config); }
 } }));
 vi.mock('./sdk-adapter', () => ({ makeClaudeQuery: vi.fn() }));
+vi.mock('./claude-locate', () => ({ locateClaude: (o: { configured?: string }) => fake.locate(o) }));
 vi.mock('./codex-cli', () => ({ runCodexCompletion: fake.codexRun }));
 
 function deferred<T>() {
@@ -104,6 +113,8 @@ beforeEach(() => {
     if (value === undefined) values.delete(key); else values.set(key, value);
   });
   fake.secret.mockResolvedValue(undefined);
+  fake.locate.mockImplementation((o: { configured?: string }) => o.configured || '/usr/local/bin/claude');
+  fake.errors.mockResolvedValue(undefined);
   fake.revert.mockResolvedValue({ restored: 1, deleted: 0, errors: [] });
   fake.init.mockResolvedValue({ revertAll: fake.revert });
 });
@@ -459,5 +470,107 @@ describe('optional Codex CLI provider wiring', () => {
     expect(config['justintime.provider'].default).toBe('claude-agent-sdk');
     expect(config['justintime.model'].default).toBe('');
     expect(config['justintime.codexExecutable']).toMatchObject({ type: 'string', default: '', scope: 'machine' });
+  });
+});
+
+describe('first run and setup problems', () => {
+  async function activateReal() {
+    const { activate } = await import('./extension');
+    return activate({
+      subscriptions: [], extensionUri: {}, globalStorageUri: { fsPath: '/storage' },
+      secrets: { get: fake.secret, store: fake.storeSecret },
+    } as never);
+  }
+
+  it('says Claude Code is missing before starting, and offers the provider picker', async () => {
+    fake.config.set('provider', 'claude-agent-sdk');
+    fake.locate.mockReturnValue(undefined);
+    fake.errors.mockResolvedValue('Choose Provider');
+    await (await activateReal()).start('problem');
+    expect(fake.claude).not.toHaveBeenCalled();
+    expect(fake.errors).toHaveBeenCalledWith(expect.stringMatching(/can't find Claude Code/), 'Choose Provider', 'Install Claude Code');
+    await vi.waitFor(() => expect(fake.exec).toHaveBeenCalledWith('justintime.setApiKey'));
+    expect(fake.panels).toHaveLength(0);
+  });
+
+  it('opens the Claude Code install page from the missing-CLI message', async () => {
+    fake.config.set('provider', 'claude-agent-sdk');
+    fake.locate.mockReturnValue(undefined);
+    fake.errors.mockResolvedValue('Install Claude Code');
+    await (await activateReal()).start('problem');
+    await vi.waitFor(() => expect(fake.open).toHaveBeenCalledWith({ value: 'https://code.claude.com/docs/en/setup' }));
+    expect(fake.exec).not.toHaveBeenCalled();
+  });
+
+  it('shows a sign-in or usage problem from a running walkthrough with the provider picker', async () => {
+    const { claudeSetupError } = await import('./friendly-errors');
+    const { api } = await setup();
+    await api.start('first');
+    const problem = claudeSetupError('claude_usage_limit', '');
+    fake.errors.mockResolvedValue('Choose Provider');
+    fake.orchestrators[0]!.opts.onSetupProblem!(problem);
+    expect(fake.errors).toHaveBeenCalledWith(problem.message, 'Choose Provider');
+    await vi.waitFor(() => expect(fake.exec).toHaveBeenCalledWith('justintime.setApiKey'));
+  });
+
+  it('keeps ordinary errors as plain messages', async () => {
+    const { api } = await setup();
+    api.setProviderFactory(async () => { throw new Error('bad configuration'); });
+    await api.start('x');
+    expect(fake.errors).toHaveBeenCalledWith('JustInTime: bad configuration');
+  });
+
+  it('Get Started opens the walkthrough', async () => {
+    await activateReal();
+    await fake.commands.get('justintime.getStarted')!();
+    expect(fake.exec).toHaveBeenCalledWith('workbench.action.openWalkthrough', 'pranaaviyer.justintime#justintime.gettingStarted', false);
+  });
+});
+
+describe('Marketplace manifest', () => {
+  async function manifest() {
+    const { readFile } = await import('node:fs/promises');
+    return JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  }
+
+  it('is a 1.x release with an icon, banner and a provider-neutral description', async () => {
+    const { existsSync } = await import('node:fs');
+    const m = await manifest();
+    expect(m.version).toMatch(/^1\./);
+    expect(m.icon).toBe('media/icon.png');
+    expect(existsSync(new URL(`../${m.icon}`, import.meta.url))).toBe(true);
+    expect(m.galleryBanner).toMatchObject({ color: expect.stringMatching(/^#/), theme: expect.stringMatching(/^(dark|light)$/) });
+    expect(m.description).not.toMatch(/Claude decomposes/);
+    expect(m.keywords.length).toBeGreaterThanOrEqual(5);
+    expect(m.categories).toContain('AI');
+  });
+
+  it('every command has a category and a contributed handler', async () => {
+    const m = await manifest();
+    await import('./extension').then(({ activate }) => activate({
+      subscriptions: [], extensionUri: {}, globalStorageUri: { fsPath: '/storage' },
+    } as never));
+    for (const c of m.contributes.commands) {
+      expect(c.category).toBe('JustInTime');
+      expect(c.title).not.toMatch(/^JustInTime:/);
+      expect(fake.commands.has(c.command)).toBe(true);
+    }
+  });
+
+  it('the walkthrough goes provider -> Explain -> Solve and its files exist', async () => {
+    const { existsSync } = await import('node:fs');
+    const m = await manifest();
+    const [walk] = m.contributes.walkthroughs;
+    expect(walk.id).toBe('justintime.gettingStarted');
+    const commandIds = new Set(m.contributes.commands.map((c: { command: string }) => c.command));
+    const order = walk.steps.map((s: { completionEvents: string[] }) => s.completionEvents[0]);
+    expect(order).toEqual(['onCommand:justintime.setApiKey', 'onCommand:justintime.explain', 'onCommand:justintime.solve']);
+    for (const step of walk.steps) {
+      for (const event of step.completionEvents) expect(commandIds.has(event.replace('onCommand:', ''))).toBe(true);
+      expect(step.description).toMatch(/\(command:justintime\.\w+\)/);
+      for (const file of [step.media.markdown, step.media.image].filter(Boolean)) {
+        expect(existsSync(new URL(`../${file}`, import.meta.url))).toBe(true);
+      }
+    }
   });
 });

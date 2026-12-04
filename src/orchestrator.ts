@@ -5,6 +5,7 @@ import type { OutlineStep, WalkthroughOutline, HydratedStep, ApplyOutcome, Walkt
 import type { PlanProvider, FileState } from './plan-source';
 import type { StepView, StepDotStatus, WebviewToHost, DiffHunkView, ChatEntry } from './webview/protocol';
 import type { RevertResult } from './rollback-store';
+import { setupProblemOf, type SetupProblemError } from './friendly-errors';
 
 /**
  * The conductor (design Section 3 & 9). Owns the SessionState, drives the state
@@ -54,6 +55,8 @@ export interface OrchestratorOptions {
   analysisTimeoutSeconds?: number;
   /** Structured logger (timestamp/type/stack). No-op if omitted. */
   log?: (level: 'error' | 'warn' | 'info', message: string, error?: unknown) => void;
+  /** Called when the provider cannot run until the user fixes setup (install, sign in, usage). */
+  onSetupProblem?: (problem: SetupProblemError) => void;
 }
 
 function errMsg(e: unknown): string {
@@ -203,8 +206,9 @@ export class Orchestrator {
         return; // cancel() already reset the panel
       }
       this.opts.log?.('error', `Analysis failed (mode=${mode})`, e);
+      const problem = this.setupProblem(e);
       this.panel.showIdle(
-        this.timedOut
+        problem ? problem.message : this.timedOut
           ? 'Analysis timed out. Try a narrower question or open a smaller folder, then start again.'
           : `Analysis failed: ${errMsg(e)}`,
       );
@@ -326,7 +330,8 @@ export class Orchestrator {
       }
       this.opts.log?.('error', `Hydrate failed for step ${step.stepNumber}`, e);
       this.dispatch({ type: 'HYDRATE_FAILED', message: errMsg(e) });
-      this.panel.notifyError(`Could not prepare step ${step.stepNumber}: ${errMsg(e)}`);
+      const problem = this.setupProblem(e);
+      this.panel.notifyError(problem ? problem.message : `Could not prepare step ${step.stepNumber}: ${errMsg(e)}`);
       return;
     }
 
@@ -688,9 +693,17 @@ export class Orchestrator {
       this.panel.postAnswer(id, answer);
     } catch (e) {
       if (!this.alive()) return;
+      this.setupProblem(e);
       entry.error = errMsg(e);
       this.panel.postAnswerError(id, entry.error);
     }
+  }
+
+  /** If the error is a setup problem, tell the host (once per failure) and return it. */
+  private setupProblem(e: unknown): SetupProblemError | undefined {
+    const problem = setupProblemOf(e);
+    if (problem) this.opts.onSetupProblem?.(problem);
+    return problem;
   }
 
   private async openLocation(file: string, line: number): Promise<void> {

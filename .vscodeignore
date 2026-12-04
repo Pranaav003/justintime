@@ -32,3 +32,10 @@ coverage/**
 eval/**
 dist-eval/**
 esbuild-eval.mjs
+
+# Local notes, tests and release artifacts
+test-baseline.json
+CLAUDE.md
+.claude/**
+*.vsix
+.popper/**

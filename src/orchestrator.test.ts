@@ -3,6 +3,7 @@ import { Orchestrator, type EditorPort, type PanelPort, type RollbackPort } from
 import type { PlanProvider, RepoContext, SessionCtx, FileState } from './plan-source';
 import type { OutlineStep, WalkthroughOutline, HydratedStep, ApplyOutcome } from './types';
 import type { StepView, WebviewToHost } from './webview/protocol';
+import { claudeSetupError, type SetupProblemError } from './friendly-errors';
 
 function outlineStep(n: number, file: string): OutlineStep {
   return {
@@ -797,5 +798,54 @@ describe('terminal lifecycle and complete mutation transactions', () => {
     expect(rollback.snapshots).toHaveLength(1);
     expect(rollback.reverted).toBe(1);
     expect(panel.applied).toEqual([]);
+  });
+});
+
+describe('setup problems', () => {
+  function withSetupProblem() {
+    const provider = new FakeProvider();
+    const panel = new FakePanel();
+    const seen: SetupProblemError[] = [];
+    const orch = new Orchestrator(provider, new FakeEditor({ ...FILES }), panel, new FakeRollback(), {
+      workspaceRoot: '/repo',
+      onSetupProblem: (p) => seen.push(p),
+    });
+    return { orch, provider, panel, seen };
+  }
+
+  it('shows the plain message (no "Analysis failed:") and reports it once', async () => {
+    const { orch, provider, panel, seen } = withSetupProblem();
+    const problem = claudeSetupError('claude_signed_out', '');
+    provider.produceOutline = async () => { throw problem; };
+    await orch.start('x');
+    expect(panel.idle.at(-1)).toBe(problem.message);
+    expect(seen).toEqual([problem]);
+  });
+
+  it('reports a setup problem while preparing a step', async () => {
+    const { orch, provider, panel, seen } = withSetupProblem();
+    const problem = claudeSetupError('claude_usage_limit', '');
+    provider.hydrateStep = async () => { throw problem; };
+    await orch.start('x');
+    expect(panel.errors.at(-1)).toBe(problem.message);
+    expect(seen).toEqual([problem]);
+  });
+
+  it('reports a setup problem from chat', async () => {
+    const { orch, provider, panel, seen } = withSetupProblem();
+    await orch.start('x');
+    const problem = claudeSetupError('claude_missing', '');
+    provider.answerQuestion = async () => { throw problem; };
+    await panel.emit({ type: 'ask', id: 7, question: 'why?' });
+    expect(panel.answerErrors).toEqual([{ id: 7, message: problem.message }]);
+    expect(seen).toEqual([problem]);
+  });
+
+  it('does not report ordinary failures as setup problems', async () => {
+    const { orch, provider, panel, seen } = withSetupProblem();
+    provider.produceOutline = async () => { throw new Error('boom'); };
+    await orch.start('x');
+    expect(panel.idle.at(-1)).toBe('Analysis failed: boom');
+    expect(seen).toEqual([]);
   });
 });

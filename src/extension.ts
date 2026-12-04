@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { existsSync } from 'node:fs';
-import { delimiter as pathDelimiter, join as pathJoin } from 'node:path';
+import { homedir } from 'node:os';
 import { Orchestrator } from './orchestrator';
 import { EditorBridge } from './editor-bridge';
 import { ExplanationPanel } from './webview/panel';
@@ -14,6 +14,13 @@ import type { PlanProvider } from './plan-source';
 import type { SessionState } from './state-machine';
 import type { WalkthroughMode } from './types';
 import { formatLogEntry, type LogLevel } from './logger';
+import { locateClaude } from './claude-locate';
+import { claudeSetupError, setupProblemOf } from './friendly-errors';
+
+const CHOOSE_PROVIDER = 'Choose Provider';
+const INSTALL_CLAUDE = 'Install Claude Code';
+const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup';
+const WALKTHROUGH_ID = 'pranaaviyer.justintime#justintime.gettingStarted';
 
 const SECRET_KEY = 'justintime.anthropicApiKey';
 
@@ -68,8 +75,28 @@ function workspaceStore(workspaceRoot: string): Promise<RollbackStore> {
 async function command(action: () => Promise<unknown> | undefined): Promise<void> {
   try { await action(); } catch (error) {
     log('error', 'Command failed', error);
-    void vscode.window.showErrorMessage(`JustInTime: ${error instanceof Error ? error.message : String(error)}`);
+    showError(error);
   }
+}
+
+/**
+ * Show an error. Setup problems (Claude Code missing, signed out, out of usage)
+ * get a plain message and a button that opens the provider picker.
+ */
+function showError(error: unknown): void {
+  const problem = setupProblemOf(error);
+  if (!problem) {
+    void vscode.window.showErrorMessage(`JustInTime: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  const buttons = problem.kind === 'claude_missing' ? [CHOOSE_PROVIDER, INSTALL_CLAUDE] : [CHOOSE_PROVIDER];
+  void Promise.resolve(vscode.window.showErrorMessage(problem.message, ...buttons)).then((choice) => {
+    if (choice === CHOOSE_PROVIDER) {
+      void vscode.commands.executeCommand('justintime.setApiKey');
+    } else if (choice === INSTALL_CLAUDE) {
+      void vscode.env.openExternal(vscode.Uri.parse(CLAUDE_SETUP_URL));
+    }
+  });
 }
 
 async function revertWorkspace(): Promise<RevertResult> {
@@ -120,7 +147,7 @@ async function defaultProvider(maxSteps: number): Promise<PlanProvider> {
   const preset = OPENAI_FAMILY[provider] ?? OPENAI_FAMILY.custom!;
   const baseUrl = cfg.get<string>('baseUrl') || preset.baseUrl;
   if (!baseUrl) {
-    throw new Error(`Set "justintime.baseUrl" for the ${provider} provider (run "JustInTime: Set Provider & API Key").`);
+    throw new Error(`Set "justintime.baseUrl" for the ${provider} provider (run "JustInTime: Choose Provider").`);
   }
   const apiKey = (await extContext.secrets.get(`justintime.key.${provider}`)) ?? '';
   return new OpenAICompatibleProvider({
@@ -153,24 +180,17 @@ async function fetchModels(baseUrl: string, apiKey: string): Promise<string[]> {
   }
 }
 
-/** Resolve the `claude` CLI: explicit setting, else the first match on PATH. */
-function resolveClaudeExecutable(configured?: string): string | undefined {
-  if (configured) {
-    return configured;
-  }
-  const names = process.platform === 'win32' ? ['claude.cmd', 'claude.exe', 'claude'] : ['claude'];
-  for (const dir of (process.env.PATH ?? '').split(pathDelimiter)) {
-    if (!dir) {
-      continue;
-    }
-    for (const name of names) {
-      const candidate = pathJoin(dir, name);
-      if (existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return undefined; // fall back to the SDK's bundled binary if present
+/** Resolve the `claude` CLI, or fail with a setup problem the user can act on. */
+function resolveClaudeExecutable(configured?: string): string {
+  const found = locateClaude({
+    configured,
+    path: process.env.PATH ?? '',
+    home: homedir(),
+    platform: process.platform,
+    exists: existsSync,
+  });
+  if (!found) throw claudeSetupError('claude_missing', '');
+  return found;
 }
 
 export function activate(context: vscode.ExtensionContext): JustInTimeApi {
@@ -188,12 +208,14 @@ export function activate(context: vscode.ExtensionContext): JustInTimeApi {
     vscode.commands.registerCommand('justintime.skip', () => command(() => session?.orchestrator.skip())),
     vscode.commands.registerCommand('justintime.revertAll', () => command(revertAllCommand)),
     vscode.commands.registerCommand('justintime.setApiKey', () => command(setApiKey)),
+    vscode.commands.registerCommand('justintime.getStarted', () =>
+      command(() => Promise.resolve(vscode.commands.executeCommand('workbench.action.openWalkthrough', WALKTHROUGH_ID, false)))),
   );
 
   // A one-click launcher in the status bar so you don't need the Command Palette.
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   status.text = '$(compass) JustInTime';
-  status.tooltip = 'Start a JustInTime walkthrough (⌘⌥J / Ctrl+Alt+J)';
+  status.tooltip = `Start a walkthrough (${process.platform === 'darwin' ? '⌘⌥J' : 'Ctrl+Alt+J'})`;
   status.command = 'justintime.start';
   status.show();
   context.subscriptions.push(status);
@@ -273,7 +295,7 @@ async function runWalkthrough(problem: string, mode: WalkthroughMode): Promise<v
   } catch (err) {
     if (gen !== runGeneration) return;
     log('error', 'Failed to initialize provider', err);
-    void vscode.window.showErrorMessage(`JustInTime: ${err instanceof Error ? err.message : String(err)}`);
+    showError(err);
     return;
   }
   // If another runWalkthrough() started while we were awaiting providerFactory,
@@ -295,6 +317,9 @@ async function runWalkthrough(problem: string, mode: WalkthroughMode): Promise<v
       showPrerequisites,
       analysisTimeoutSeconds: config.get<number>('analysisTimeoutSeconds', 600),
       log,
+      onSetupProblem: (problem) => {
+        if (session?.orchestrator === orchestrator) showError(problem);
+      },
     });
 
     session = { orchestrator, editor, panel };
@@ -311,7 +336,7 @@ async function runWalkthrough(problem: string, mode: WalkthroughMode): Promise<v
   } catch (err) {
     if (gen !== runGeneration) return;
     log('error', 'Failed to start walkthrough', err);
-    void vscode.window.showErrorMessage(`JustInTime: ${err instanceof Error ? err.message : String(err)}`);
+    showError(err);
   }
 }
 
@@ -326,13 +351,13 @@ async function revertAllCommand(): Promise<void> {
 async function setApiKey(): Promise<void> {
   const pick = await vscode.window.showQuickPick(
     [
-      { label: 'Claude (Agent SDK)', description: 'Default. Uses your claude login or an Anthropic API key.', id: 'claude-agent-sdk' },
-      { label: 'OpenAI', description: 'api.openai.com — needs an API key + model', id: 'openai' },
-      { label: 'Ollama (local)', description: 'localhost:11434 — usually no key; set a model', id: 'ollama' },
-      { label: 'Custom (OpenAI-compatible)', description: 'Any /v1 endpoint — base URL + key + model', id: 'custom' },
-      { label: 'Codex CLI', description: 'Uses your existing Codex login. Defaults to gpt-6-sol.', id: 'codex-cli' },
+      { label: 'Claude (recommended)', description: 'Uses your Claude Code login, or an Anthropic API key', id: 'claude-agent-sdk' },
+      { label: 'OpenAI', description: 'Needs an API key and a model', id: 'openai' },
+      { label: 'Ollama (local)', description: 'Runs on this machine. Pick an installed model', id: 'ollama' },
+      { label: 'Other OpenAI-compatible endpoint', description: 'Base URL, API key and model', id: 'custom' },
+      { label: 'Codex CLI', description: 'Uses your Codex login. Defaults to gpt-6-sol', id: 'codex-cli' },
     ],
-    { title: 'JustInTime — choose a provider', placeHolder: 'Which model provider?' },
+    { title: 'JustInTime: choose a provider', placeHolder: 'Which model should run your walkthroughs?' },
   );
   if (!pick) {
     return;
