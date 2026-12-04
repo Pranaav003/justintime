@@ -63,4 +63,16 @@ describe('searchWorkspace', () => {
     expect(out).toBe('(no matches for "needle")');
     expect(reads.sort()).toEqual(['a.ts', 'gone/needle.ts']);
   });
+
+  it('falls back to a literal search when a model-supplied regex backtracks catastrophically', async () => {
+    // (a+)+b on 26 a's takes seconds of synchronous backtracking; longer lines take
+    // hours and freeze the whole extension host.
+    const files = { 'slow.ts': 'a'.repeat(26), 'lit.ts': 'see (a+)+b here' };
+    const t0 = Date.now();
+    const out = await searchWorkspace(Object.keys(files), reader(files), '(a+)+b');
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(out).toContain('lit.ts:1: see (a+)+b here');
+    expect(out).not.toContain('slow.ts');
+  }, 20_000);
 });
+
