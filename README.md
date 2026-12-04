@@ -10,12 +10,9 @@ It works with Claude (recommended), OpenAI, Ollama, any OpenAI-compatible endpoi
 
 ## Install
 
-**From a .vsix file:** download `justintime-1.0.0.vsix` from the [latest release](https://github.com/Pranaav003/justintime/releases/latest), then either
+In VS Code, open the Extensions view, search for **JustInTime** and click **Install**. Or install it from the [Marketplace page](https://marketplace.visualstudio.com/items?itemName=pranaaviyer.justintime).
 
-- in VS Code, open the Extensions view, click the `…` menu at the top, choose **Install from VSIX…** and pick the file, or
-- run `code --install-extension justintime-1.0.0.vsix`
-
-**From the Marketplace:** search for **JustInTime** in the Extensions view.
+You can also download `justintime-1.0.0.vsix` from the [latest release](https://github.com/Pranaav003/justintime/releases/latest) and run `code --install-extension justintime-1.0.0.vsix`, or use **Install from VSIX…** in the Extensions view's `…` menu.
 
 JustInTime needs VS Code 1.95 or newer and an open folder.
 

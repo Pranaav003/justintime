@@ -1,41 +1,35 @@
 # Publishing JustInTime
 
-The 1.0.0 VSIX is built and attached to the [v1.0.0 GitHub release](https://github.com/Pranaav003/justintime/releases/tag/v1.0.0). Everything below needs your own accounts, so only you can do it. It takes about 15 minutes the first time.
+JustInTime is published on the VS Code Marketplace as `pranaaviyer.justintime`:
+https://marketplace.visualstudio.com/items?itemName=pranaaviyer.justintime
 
-## VS Code Marketplace
+Each version's VSIX is also attached to its GitHub release, for example [v1.0.0](https://github.com/Pranaav003/justintime/releases/tag/v1.0.0).
 
-1. **Create the publisher.** Go to https://marketplace.visualstudio.com/manage, sign in with your Microsoft account and click **Create publisher**. Use the ID `pranaaviyer` (it must match `"publisher"` in `package.json`). The display name can be anything, for example "Pranaav Iyer".
-2. **Create an Azure DevOps organization** if you don't have one: https://dev.azure.com, sign in with the same Microsoft account and accept the prompt to create an organization (any name).
-3. **Create a personal access token.** In Azure DevOps, click the user-settings icon (top right) → **Personal access tokens** → **New Token**.
-   - Organization: **All accessible organizations** (the token fails with a single organization)
-   - Expiration: up to one year
-   - Scopes: **Custom defined** → **Show all scopes** → **Marketplace** → tick **Manage**
-   - Copy the token. Azure shows it only once.
-4. **Log in vsce** (it stores the token in your keychain):
-   ```bash
-   cd ~/Documents/ComputerScience/Approjects/justintime
-   git checkout main && git pull
-   npx @vscode/vsce login pranaaviyer
-   ```
-   Paste the token when asked.
-5. **Publish.** This builds `dist/` (through `vscode:prepublish`), packages and uploads 1.0.0:
+## How 1.0.0 was published
+
+- The publisher `pranaaviyer` (display name "Pranaav Iyer") was created at https://marketplace.visualstudio.com/manage, signed in with the owner's Microsoft account.
+- The VSIX was uploaded on the web: publisher page → **New extension** → **Visual Studio Code** → pick `justintime-1.0.0.vsix` → **Upload**. No token is needed for this.
+- The token route did not work: `vsce login` needs an Azure DevOps personal access token, and Azure DevOps now asks for an Azure subscription (billing) before it creates an organization. We did not set one up.
+
+## Releasing a new version
+
+1. Bump `version` in `package.json`, add a `CHANGELOG.md` entry, and run `npm run verify`.
+2. Package: `npx @vscode/vsce package` (this runs `vscode:prepublish`, which builds `dist/`).
+3. Commit, push, and attach the VSIX to a GitHub release (`gh release create vX.Y.Z justintime-X.Y.Z.vsix`).
+4. Sign in at https://marketplace.visualstudio.com/manage/publishers/pranaaviyer, open the **⋯** menu on JustInTime, choose **Update** and upload the new VSIX. Verification usually takes a few minutes, longer for the first upload.
+
+If you later want command-line publishing, create a token in an Azure DevOps organization (Organization: **All accessible organizations**; Scopes: **Marketplace → Manage**), run `npx @vscode/vsce login pranaaviyer` once and paste the token, then publish with:
 
 ```bash
 npx @vscode/vsce publish
 ```
 
-The listing appears at https://marketplace.visualstudio.com/items?itemName=pranaaviyer.justintime within a few minutes (the first version can take up to an hour to be verified). Then tell Claude it is live, so the website and the 12in12 entry can link to it.
-
 ## Open VSX (optional, for VSCodium, Cursor and other editors)
 
-1. Sign in at https://open-vsx.org with GitHub, then on https://accounts.eclipse.org create or link an Eclipse account and sign the **Open VSX Publisher Agreement** (open-vsx.org asks for this under Settings).
-2. On open-vsx.org: avatar → **Settings** → **Access Tokens** → **Generate New Token**. Copy it.
-3. Create the namespace once and publish the release VSIX (download it from the GitHub release first):
+1. Sign in at https://open-vsx.org with GitHub, link an Eclipse account, and sign the Open VSX Publisher Agreement (open-vsx.org asks for this under Settings).
+2. On open-vsx.org: avatar → **Settings** → **Access Tokens** → **Generate New Token**.
+3. Create the namespace once and publish the release VSIX:
    ```bash
    npx ovsx create-namespace pranaaviyer -p <token>
    npx ovsx publish justintime-1.0.0.vsix -p <token>
    ```
-
-## Later releases
-
-Bump `version` in `package.json`, add a `CHANGELOG.md` entry, run `npm run verify`, then `npx @vscode/vsce publish` again (and `npx ovsx publish` if you use Open VSX).
