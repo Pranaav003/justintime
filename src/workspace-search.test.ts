@@ -74,5 +74,12 @@ describe('searchWorkspace', () => {
     expect(out).toContain('lit.ts:1: see (a+)+b here');
     expect(out).not.toContain('slow.ts');
   }, 20_000);
+
+  it('also falls back when many files each stay under the per-file limit but add up', async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 12; i++) files[`f${i}.ts`] = 'a'.repeat(20);
+    const out = await searchWorkspace(Object.keys(files), reader(files), '(a+)+b', { regexBudgetMs: 150 });
+    expect(out.startsWith('(regex too slow')).toBe(true);
+  }, 20_000);
 });
 

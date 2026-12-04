@@ -20,42 +20,91 @@ export interface SearchOptions {
   signal?: AbortSignal;
   /** Match the query as plain text even when it parses as a regex. */
   literal?: boolean;
+  /** Total regex time for one search before it falls back to plain text. */
+  regexBudgetMs?: number;
 }
 
-/** Regex time allowed per file before the search falls back to plain text. */
-const REGEX_FILE_BUDGET_MS = 250;
+/**
+ * The query comes from the model, and a catastrophically backtracking regex
+ * would block the extension host's only thread. Regex matching therefore runs
+ * under a vm time limit (V8 interrupts a runaway regex there), one call per
+ * batch of files, and the whole search has a time budget that grows with the
+ * number of files. Past either limit the search reruns as plain text.
+ */
+const REGEX_BATCH_LIMIT_MS = 250;
+const regexSearchBudgetMs = (files: number) => 2000 + files;
 
 class RegexTimeout extends Error {}
 
-const MATCH_SCRIPT = new vm.Script('(() => { const out = []; for (const t of texts) out.push(re.test(t)); return out; })()');
+const DECLARATION = /\b(?:class|interface|enum|function|type|namespace|struct|def|fn)\s+[\w$]+/;
 
-/** Match strings against a model-supplied regex with a time limit (V8 can interrupt a runaway regex under vm). */
-function regexMatcher(re: RegExp): (texts: string[]) => boolean[] {
-  const context = vm.createContext({ re, texts: [] as string[] });
-  return (texts) => {
-    context.texts = texts;
+/**
+ * Per group of texts: the indices that match, and for each of those whether the
+ * declaration in the (trimmed, 200-char) text also matches, for ranking.
+ */
+type GroupMatcher = (groups: string[][]) => { hits: number[]; decl: boolean[] }[];
+
+const MATCH_SCRIPT = new vm.Script(`(() => {
+  // Locals: context globals are slow to read inside the loop.
+  const r = re, d = DECLARATION, gs = groups, out = [];
+  for (const texts of gs) {
+    const hits = [], decl = [];
+    for (let i = 0; i < texts.length; i++) {
+      if (!r.test(texts[i])) continue;
+      hits.push(i);
+      const m = d.exec(texts[i].trim().slice(0, 200));
+      decl.push(m !== null && r.test(m[0]));
+    }
+    out.push({ hits, decl });
+  }
+  return out;
+})()`);
+
+function regexMatcher(re: RegExp, budgetMs: number): GroupMatcher {
+  const context = vm.createContext({ re, DECLARATION, groups: [] as string[][] });
+  let remaining = budgetMs;
+  return (groups) => {
+    if (remaining <= 0) throw new RegexTimeout();
+    context.groups = groups;
+    const started = performance.now();
     try {
-      return Array.from(MATCH_SCRIPT.runInContext(context, { timeout: REGEX_FILE_BUDGET_MS }) as boolean[]);
+      const timeout = Math.max(1, Math.ceil(Math.min(REGEX_BATCH_LIMIT_MS, remaining)));
+      const out = MATCH_SCRIPT.runInContext(context, { timeout }) as { hits: number[]; decl: boolean[] }[];
+      return out.map(({ hits, decl }) => ({ hits: Array.from(hits), decl: Array.from(decl) }));
     } catch (error) {
       if ((error as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new RegexTimeout();
       throw error;
     } finally {
-      context.texts = [];
+      remaining -= performance.now() - started;
+      context.groups = [];
     }
   };
 }
 
+function literalMatcher(needle: string): GroupMatcher {
+  return (groups) => groups.map((texts) => {
+    const hits: number[] = [];
+    const decl: boolean[] = [];
+    for (let i = 0; i < texts.length; i++) {
+      if (!texts[i]!.toLowerCase().includes(needle)) continue;
+      hits.push(i);
+      const m = DECLARATION.exec(texts[i]!.trim().slice(0, 200));
+      decl.push(m !== null && m[0].toLowerCase().includes(needle));
+    }
+    return { hits, decl };
+  });
+}
+
 interface Hit { rel: string; line: number; text: string; score: number; order: number }
 
-const DECLARATION = /\b(?:class|interface|enum|function|type|namespace|struct|def|fn)\s+[\w$]+/;
 const TEST_PATH = /(?:^|\/)(?:test|tests|__tests__|testing|fixtures?|__mocks__)\/|\.(?:test|spec|integrationTest)\.[cm]?[jt]sx?$/i;
 const MAX_PATH_HITS = 10;
 const LOW_VALUE_PATH = /\.d\.ts$|\.(?:md|txt|json|ya?ml|snap|svg|html?|css)$/i;
 
-function score(rel: string, text: string, query: RegExp | string): number {
+/** declMatches: the line's declaration (DECLARATION) matches the query. */
+function score(rel: string, text: string, declMatches: boolean): number {
   let s = 0;
-  const decl = DECLARATION.exec(text);
-  if (decl && (typeof query === 'string' ? decl[0].toLowerCase().includes(query) : query.test(decl[0]))) s += 4;
+  if (declMatches) s += 4;
   if (/^\s*export\b/.test(text)) s += 1;
   if (TEST_PATH.test(rel)) s -= 5;
   if (LOW_VALUE_PATH.test(rel)) s -= 2;
@@ -82,11 +131,7 @@ export async function searchWorkspace(
     }
   }
   const needle = query.toLowerCase();
-  const matchRegex = re && regexMatcher(re);
-  // The query comes from the model; a catastrophically backtracking pattern would
-  // block the extension host's thread, so regex matching runs under a time limit.
-  const matchAll = (texts: string[]): boolean[] =>
-    matchRegex ? matchRegex(texts) : texts.map((t) => t.toLowerCase().includes(needle));
+  const match = re ? regexMatcher(re, opts.regexBudgetMs ?? regexSearchBudgetMs(files.length)) : literalMatcher(needle);
 
   const hits: Hit[] = [];
   let total = 0;
@@ -98,35 +143,38 @@ export async function searchWorkspace(
     const batch = files.slice(start, start + concurrency);
     const contents = await Promise.all(batch.map((rel) => read(rel)));
     signal?.throwIfAborted();
-    for (let b = 0; b < batch.length; b++) {
-      const rel = batch[b]!;
+    const readable: { rel: string; lines: string[] }[] = [];
+    batch.forEach((rel, b) => {
       const content = contents[b];
-      if (content === undefined) continue;
-      const lines = content.split('\n');
-      let matched: boolean[];
-      try {
-        matched = matchAll([rel, ...lines]);
-      } catch (error) {
-        if (!(error instanceof RegexTimeout)) throw error;
-        const literal = await searchWorkspace(files, read, query, { ...opts, literal: true });
-        return `(regex too slow; searched for the plain text instead)\n${literal}`;
-      }
-      // Models often search for a file name; report readable files whose path matches.
-      if (pathHits < MAX_PATH_HITS && matched[0]) {
-        pathHits++;
-        hits.push({ rel, line: 0, text: '', score: 6 + (TEST_PATH.test(rel) ? -7 : 0) + (LOW_VALUE_PATH.test(rel) ? -2 : 0), order: order++ });
-      }
-      let inFile = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]!;
-        if (!matched[i + 1]) continue;
-        total++;
-        if (inFile++ < perFileLimit) {
-          const text = line.trim().slice(0, 200);
-          hits.push({ rel, line: i + 1, text, score: score(rel, text, re ?? needle), order: order++ });
-        }
-      }
-      if (inFile > 0) matchedFiles++;
+      if (content !== undefined) readable.push({ rel, lines: content.split('\n') });
+    });
+    try {
+      // Group per file: [path, ...lines], so index i > 0 is line i.
+      const matched = match(readable.map(({ rel, lines }) => [rel, ...lines]));
+      readable.forEach(({ rel, lines }, f) => {
+        const { hits: indices, decl } = matched[f]!;
+        let inFile = 0;
+        indices.forEach((i, k) => {
+          if (i === 0) {
+            // Models often search for a file name; report readable files whose path matches.
+            if (pathHits < MAX_PATH_HITS) {
+              pathHits++;
+              hits.push({ rel, line: 0, text: '', score: 6 + (TEST_PATH.test(rel) ? -7 : 0) + (LOW_VALUE_PATH.test(rel) ? -2 : 0), order: order++ });
+            }
+            return;
+          }
+          total++;
+          if (inFile++ < perFileLimit) {
+            const text = lines[i - 1]!.trim().slice(0, 200);
+            hits.push({ rel, line: i, text, score: score(rel, text, decl[k]!), order: order++ });
+          }
+        });
+        if (inFile > 0) matchedFiles++;
+      });
+    } catch (error) {
+      if (!(error instanceof RegexTimeout)) throw error;
+      const literal = await searchWorkspace(files, read, query, { ...opts, literal: true });
+      return `(regex too slow; searched for the plain text instead)\n${literal}`;
     }
   }
   if (hits.length === 0) return `(no matches for "${query}")`;
