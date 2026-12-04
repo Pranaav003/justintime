@@ -193,6 +193,16 @@ describe('durable workspace journal', () => {
     expect(fs.files.get('/repo/a')).toBe('A0');
   });
 
+  it('refuses to snapshot a .git path, so a refused step leaves nothing to revert', async () => {
+    const workspace = await root();
+    const storage = new MemFs();
+    const target = new MemFs();
+    const store = await RollbackStore.forWorkspace(storage, BASE, workspace, target);
+    await expect(store.runExclusive(() => store.snapshotBeforeApply(1, path.join(workspace, '.git/hooks/pre-commit'))))
+      .rejects.toThrow(/\.git/);
+    expect(store.hasSnapshots()).toBe(false);
+  });
+
   it('uses a stable workspace journal outside the root, retaining earliest preimages across independent instances (R2/R9)', async () => {
     const workspace = await root();
     const storage = new MemFs();

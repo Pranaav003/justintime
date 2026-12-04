@@ -111,7 +111,7 @@ export class RollbackStore {
   /** The caller's transaction lane covers snapshot publication through apply. */
   async snapshotBeforeApply(step: number, absPath: string): Promise<void> {
     if (!Number.isSafeInteger(step) || step < 0) throw new Error('Invalid snapshot step');
-    const target = this.paths ? await this.paths.validateAbsolute(absPath) : absPath;
+    const target = this.paths ? await this.paths.validateWritable(absPath) : absPath;
     const storedPath = this.paths ? path.relative(this.paths.root, target).split(path.sep).join('/') : target;
     if (!this.validStoredPath(storedPath)) throw new Error('Invalid snapshot target');
     if (this.index.some(entry => entry.path === storedPath)) return;

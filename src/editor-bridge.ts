@@ -96,6 +96,10 @@ export class EditorBridge implements vscode.Disposable {
     return vscode.Uri.file(await this.paths.resolve(relPath));
   }
 
+  private async writableUriFor(relPath: string): Promise<vscode.Uri> {
+    return vscode.Uri.file(await this.paths.validateWritable(await this.paths.resolve(relPath)));
+  }
+
   private listing?: { at: number; files: Promise<string[]> };
 
   /**
@@ -283,9 +287,9 @@ export class EditorBridge implements vscode.Disposable {
   }
 
   private async applyEdit(step: HydratedStep): Promise<ApplyOutcome> {
-    const uri = await this.uriFor(step.primaryFile);
+    const uri = await this.writableUriFor(step.primaryFile);
     const doc = await vscode.workspace.openTextDocument(uri);
-    await this.paths.validateAbsolute(uri.fsPath);
+    await this.paths.validateWritable(uri.fsPath);
     const text = doc.getText();
     const res = applyHunks(text, step.hunks ?? []);
     if (res.status === 'error') {
@@ -294,14 +298,14 @@ export class EditorBridge implements vscode.Disposable {
     const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(text.length));
     const edit = new vscode.WorkspaceEdit();
     edit.replace(uri, fullRange, res.text);
-    await this.paths.validateAbsolute(uri.fsPath);
+    await this.paths.validateWritable(uri.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     if (!ok) {
       return { status: 'error', message: 'applyEdit returned false' };
     }
     // Persist so the change lands on disk and stays consistent with the
     // fs-based rollback store (the edit otherwise lives only in the buffer).
-    await this.paths.validateAbsolute(uri.fsPath);
+    await this.paths.validateWritable(uri.fsPath);
     const saved = await doc.save();
     if (!saved) {
       return { status: 'error', message: 'doc.save() returned false — file not persisted' };
@@ -310,13 +314,13 @@ export class EditorBridge implements vscode.Disposable {
   }
 
   private async applyCreate(step: HydratedStep): Promise<ApplyOutcome> {
-    const uri = await this.uriFor(step.primaryFile);
+    const uri = await this.writableUriFor(step.primaryFile);
     const edit = new vscode.WorkspaceEdit();
     edit.createFile(uri, {
       ignoreIfExists: false,
       contents: Buffer.from(step.fullFileContent ?? '', 'utf8'),
     });
-    await this.paths.validateAbsolute(uri.fsPath);
+    await this.paths.validateWritable(uri.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     // No doc.save() needed: WorkspaceEdit.createFile with 'contents' uses the VS Code
     // filesystem API and writes directly to disk (not a buffer-level edit), so the
@@ -326,10 +330,10 @@ export class EditorBridge implements vscode.Disposable {
   }
 
   private async applyDelete(step: HydratedStep): Promise<ApplyOutcome> {
-    const uri = await this.uriFor(step.primaryFile);
+    const uri = await this.writableUriFor(step.primaryFile);
     const edit = new vscode.WorkspaceEdit();
     edit.deleteFile(uri, { ignoreIfNotExists: true });
-    await this.paths.validateAbsolute(uri.fsPath);
+    await this.paths.validateWritable(uri.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     // No doc.save() needed: deleteFile is a filesystem-level operation (see applyCreate comment). (Finding 6)
     return ok ? { status: 'applied' } : { status: 'error', message: 'deleteFile failed' };
@@ -339,12 +343,12 @@ export class EditorBridge implements vscode.Disposable {
     if (!step.renameTo) {
       return { status: 'error', message: 'rename step missing renameTo' };
     }
-    const source = await this.uriFor(step.primaryFile);
-    const destination = await this.uriFor(step.renameTo);
+    const source = await this.writableUriFor(step.primaryFile);
+    const destination = await this.writableUriFor(step.renameTo);
     const edit = new vscode.WorkspaceEdit();
     edit.renameFile(source, destination, { overwrite: false });
-    await this.paths.validateAbsolute(source.fsPath);
-    await this.paths.validateAbsolute(destination.fsPath);
+    await this.paths.validateWritable(source.fsPath);
+    await this.paths.validateWritable(destination.fsPath);
     const ok = await vscode.workspace.applyEdit(edit);
     // No doc.save() needed: renameFile is a filesystem-level operation (see applyCreate comment). (Finding 6)
     return ok ? { status: 'applied' } : { status: 'error', message: 'renameFile failed' };

@@ -112,6 +112,34 @@ export class WorkspacePaths {
     };
   }
 
+  /**
+   * validateAbsolute for paths JustInTime will change. Also refuses anything
+   * inside a .git directory or a .git file (checked on the canonical path, any
+   * case): Git runs commands from its config and hooks on the next status.
+   */
+  async validateWritable(absolutePath: string): Promise<string> {
+    const target = await this.validateAbsolute(absolutePath);
+    const canonical = await this.canonicalRoot();
+    // Canonicalize the deepest existing ancestor so a symlink cannot alias .git.
+    let existing = target;
+    let suffix: string[] = [];
+    for (;;) {
+      try {
+        existing = await fs.realpath(existing);
+        break;
+      } catch (error) {
+        if (!isFileNotFound(error)) throw error;
+        suffix = [path.basename(existing), ...suffix];
+        existing = path.dirname(existing);
+      }
+    }
+    const components = [...path.relative(canonical, existing).split(path.sep), ...suffix];
+    if (components.some((c) => c.replace(/[. ]+$/, '').toLowerCase() === '.git')) {
+      throw new WorkspacePathError('JustInTime does not change files inside .git');
+    }
+    return target;
+  }
+
   async validateAbsolute(absolutePath: string): Promise<string> {
     if (!path.isAbsolute(absolutePath) || absolutePath.includes('\0')) {
       throw new WorkspacePathError('Expected an absolute workspace file path');

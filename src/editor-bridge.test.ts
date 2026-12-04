@@ -77,6 +77,35 @@ afterEach(async () => {
 });
 
 describe('EditorBridge workspace boundary', () => {
+  // Git runs commands from .git/config (core.fsmonitor, hooks) on the next
+  // status refresh, so one Apply there is code execution.
+  it.each([
+    ['edit', '.git/config'], ['edit', '.GIT/CONFIG'], ['create', '.git/hooks/pre-commit'],
+    ['delete', '.git/index'], ['edit', 'gitlink/config'], ['create', 'sub/.git'], ['edit', 'sub/.Git'],
+    ['rename', 'real/file', '.git/hooks/pre-commit'], ['rename', '.git/hooks/pre-commit.sample', 'real/hook'],
+  ] as const)('refuses to %s inside a .git directory or gitfile (%s)', async (kind, file, renameTo?: string) => {
+    await fs.mkdir(path.join(root, '.git/hooks'), { recursive: true });
+    await fs.writeFile(path.join(root, '.git/config'), '[core]\n');
+    await fs.writeFile(path.join(root, '.git/index'), 'idx');
+    await fs.writeFile(path.join(root, '.git/hooks/pre-commit.sample'), '#!/bin/sh\n');
+    await fs.mkdir(path.join(root, 'sub'));
+    await fs.writeFile(path.join(root, 'sub/.Git'), 'gitdir: ../.git\n');
+    await fs.symlink(path.join(root, '.git'), path.join(root, 'gitlink'));
+    host.open.mockImplementation(async (uri: { fsPath: string }) => ({ uri, getText: () => '[core]\n', positionAt: () => ({}), save: host.save }));
+    const outcome = await bridge.applyStep({ ...step(kind, file, renameTo), hunks: [{ contextBefore: '[core]\n', oldText: '', newText: 'x', contextAfter: '' }] });
+    expect(outcome).toMatchObject({ status: 'error', message: expect.stringMatching(/\.git/) });
+    expect(host.apply).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(root, '.git/config'), 'utf8')).toBe('[core]\n');
+  });
+
+  it('still edits ordinary files whose names merely contain git', async () => {
+    await fs.writeFile(path.join(root, '.gitignore'), 'old');
+    await fs.mkdir(path.join(root, '.github'));
+    await fs.writeFile(path.join(root, '.github/ci.yml'), 'old');
+    expect(await bridge.applyStep(step('edit', '.gitignore'))).toEqual({ status: 'applied' });
+    expect(await bridge.applyStep(step('edit', '.github/ci.yml'))).toEqual({ status: 'applied' });
+  });
+
   it('reads an internal symlink and revalidates repeated access after retarget', async () => {
     expect(await bridge.readFile('link/file')).toBe('old');
     await retarget();
