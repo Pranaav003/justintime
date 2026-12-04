@@ -4,3 +4,4 @@
 .hero-copy,.section-intro>div,.feature-heading,.faq-section>div{min-width:0}
 h1,h2,h3{overflow-wrap:anywhere}
 .visual-grid{inset:0}
+.hero h1{font-size:clamp(3.4rem,5.6vw,5.6rem)}.install-body{border-top:1px solid var(--line);padding-top:28px}.install-steps{margin:0;padding-left:22px;display:grid;gap:26px}.install-steps li{padding-left:6px}.install-steps p{font-size:15px;line-height:1.8;max-width:560px}.install-steps pre{margin:14px 0 0;background:#24242d;color:#e9e7f3;border-radius:6px;padding:14px 18px;font:13px/1.6 var(--mono);overflow-x:auto}.install-steps code,.install-note code{font-family:var(--mono);font-size:.92em}.inline-link{color:var(--indigo);text-decoration:underline;text-underline-offset:3px}.install-note{margin-top:28px;font-size:13px;color:var(--muted);line-height:1.7}@media(max-width:760px){.hero h1{font-size:clamp(2.9rem,11vw,4.4rem)}.install-steps p{font-size:14px}}

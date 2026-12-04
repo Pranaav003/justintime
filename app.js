@@ -2,7 +2,7 @@ import { initialState, transition, files, createPlayback } from './demo-model.js
 
 const $ = id => document.getElementById(id);
 const steps = [
- { title: 'Start with the edge case.', description: 'What happens when there’s nothing to average? Dividing by an empty array’s length returns NaN. Let’s make that behavior intentional.', context: 'Return 0 when the input array is empty.', explain: 'An empty array has length 0. The original function computes 0 / 0, which produces NaN.' },
+ { title: 'Start with the edge case.', description: 'What happens when there’s nothing to average? Dividing by an empty array’s length returns NaN. The guard returns 0 instead.', context: 'Return 0 when the input array is empty.', explain: 'An empty array has length 0. The original function computes 0 / 0, which produces NaN.' },
  { title: 'Give the calculation a name.', description: 'The reducer adds every value together. Extracting a small helper separates the summation from the average, so the intent is easier to read.', context: 'Extract sum(values). This change is independent of the guard.', explain: 'reduce starts at 0 and accumulates each value. Dividing that total by the number of values gives the arithmetic mean.' },
  { title: 'Capture the expectation.', description: 'A focused regression case documents the empty-input behavior. This illustrative test is shown in a separate file; it is not executed here.', context: 'Add an empty-input regression case. It needs the guard to pass.', explain: 'A test for an empty array would document the intended result. The original implementation returns NaN, so expecting 0 would fail.' }
 ];
