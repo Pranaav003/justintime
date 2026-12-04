@@ -121,7 +121,8 @@ describe('native Codex completion transport', () => {
     for (let i = 0; i < 100; i++) { try { process.kill(r.pid, 0); } catch { return; } await new Promise(resolve => setTimeout(resolve, 20)); }
     throw new Error('Descendant survived leader exit');
   });
-  it.each(['/tmp', '/private/tmp'])('refuses a temporary cwd within workspace %s before launching', async workspaceRoot => {
+  // /tmp resolves to /private/tmp only on macOS.
+  it.each(['/tmp', ...(process.platform === 'darwin' ? ['/private/tmp'] : [])])('refuses a temporary cwd within workspace %s before launching', async workspaceRoot => {
     await fixture(`fs.writeFileSync(${JSON.stringify(record)}, 'started'); fs.writeFileSync(output, 'done');`);
     await expect(runCodexCompletion(request({ workspaceRoot }))).rejects.toThrow(/temp.*workspace|workspace.*temp/i);
     await expect(fs.stat(record)).rejects.toThrow();
