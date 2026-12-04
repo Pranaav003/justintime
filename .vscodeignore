@@ -12,6 +12,7 @@ tsconfig.json
 **/*.map
 .gitignore
 .git/**
+.github/**
 .vscode/**
 .vscode-test/**
 dist-e2e/**
