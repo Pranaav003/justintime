@@ -380,6 +380,27 @@ describe('optional Codex CLI provider wiring', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('choosing OpenAI clears an earlier custom base URL so the OpenAI key goes to api.openai.com', async () => {
+    fake.userConfig.set('baseUrl', 'https://old-custom.example/v1');
+    fake.pick.mockResolvedValueOnce({ id: 'openai', label: 'OpenAI' }).mockResolvedValueOnce('gpt-4o');
+    fake.input.mockResolvedValueOnce('sk-test-openai');
+    fake.secret.mockImplementation(async (key: string) => (key === 'justintime.key.openai' ? 'sk-test-openai' : undefined));
+    const { activate } = await import('./extension');
+    const api = activate({
+      subscriptions: [], extensionUri: {}, globalStorageUri: { fsPath: '/storage' },
+      secrets: { get: fake.secret, store: fake.storeSecret },
+    } as never);
+    await fake.commands.get('justintime.setApiKey')!();
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Public answer.' } }] }) };
+    });
+    await api.start('problem');
+    await fake.orchestrators[0]!.provider.answerQuestion!('question', '', { workspaceRoot: '/workspace' });
+    expect(urls).toEqual(['https://api.openai.com/v1/chat/completions']);
+  });
+
   it('picker selects the accepted Codex model with existing login without asking for an API key', async () => {
     fake.config.set('model', 'previous-provider-model');
     fake.pick.mockResolvedValue({ id: 'codex-cli', label: 'Codex CLI' });

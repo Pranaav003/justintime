@@ -423,8 +423,10 @@ async function setApiKey(): Promise<void> {
     }
     baseUrl = entered;
     await cfg.update('baseUrl', entered, G);
-  } else if (pick.id === 'ollama') {
-    await cfg.update('baseUrl', '', G); // use the default localhost endpoint
+  } else {
+    // Use the preset endpoint (OpenAI, or Ollama on localhost). A base URL left
+    // from an earlier custom setup would otherwise receive this provider's key.
+    await cfg.update('baseUrl', '', G);
   }
 
   const key = await vscode.window.showInputBox({
