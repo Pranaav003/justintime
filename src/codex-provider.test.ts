@@ -227,10 +227,19 @@ describe('CodexCliProvider', () => {
     expect(result.hazards).toEqual([]);
   });
 
-  it('corrects a schema-valid hunk whose context skips intervening lines', async () => {
+  it('accepts a hunk whose context skips intervening lines when oldText is unique, without a retry', async () => {
     const current = 'import { helper } from "./helper";\n\nexport function f() {\n  return 1;\n}\n';
-    const bad = { changeKind: 'edit', hunks: [{ contextBefore: 'import { helper } from "./helper";', oldText: '  return 1;', newText: '  return 2;', contextAfter: '}' }] };
-    const good = { changeKind: 'edit', hunks: [{ ...bad.hunks[0], contextBefore: 'export function f() {' }] };
+    const gapped = { changeKind: 'edit', hunks: [{ contextBefore: 'import { helper } from "./helper";', oldText: '  return 1;', newText: '  return 2;', contextAfter: '}' }] };
+    const { provider, requests } = setup([final(gapped)]);
+    const result = await provider.hydrateStep(step, { 'src/a.ts': current }, { workspaceRoot: '/repo', sessionId: 'old' });
+    expect(applyHunks(current, result.hunks!)).toMatchObject({ status: 'ok', text: current.replace('return 1', 'return 2') });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('corrects a schema-valid hunk whose oldText is not in the current file', async () => {
+    const current = 'import { helper } from "./helper";\n\nexport function f() {\n  return 1;\n}\n';
+    const bad = { changeKind: 'edit', hunks: [{ contextBefore: 'export function f() {', oldText: '  return one;', newText: '  return 2;', contextAfter: '}' }] };
+    const good = { changeKind: 'edit', hunks: [{ ...bad.hunks[0], oldText: '  return 1;' }] };
     expect(applyHunks(current, bad.hunks)).toMatchObject({ status: 'error', reason: 'not_found' });
     const { provider, requests } = setup([final(bad), final(good)]);
     const result = await provider.hydrateStep(step, { 'src/a.ts': current }, { workspaceRoot: '/repo', sessionId: 'old' });
@@ -242,7 +251,7 @@ describe('CodexCliProvider', () => {
   });
 
   it('rejects a second unanchorable hydration proposal without a third completion', async () => {
-    const bad = { changeKind: 'edit', hunks: [{ contextBefore: 'import x;', oldText: '  return 1;', newText: '  return 2;', contextAfter: '}' }] };
+    const bad = { changeKind: 'edit', hunks: [{ contextBefore: 'import x;', oldText: '  return 9;', newText: '  return 2;', contextAfter: '}' }] };
     const { provider, requests } = setup([final(bad), final(bad), final({ changeKind: 'delete' })]);
     await expect(provider.hydrateStep(step, { 'src/a.ts': 'import x;\nfunction f() {\n  return 1;\n}\n' }, { workspaceRoot: '/repo', sessionId: 'old' })).rejects.toThrow(/valid|schema|format/i);
     expect(requests).toHaveLength(2);
