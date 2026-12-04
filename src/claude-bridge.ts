@@ -87,6 +87,9 @@ function describeTool(name?: string, input?: Record<string, unknown>): string {
   }
 }
 
+// The only tools offered (SDK `tools`). They are deliberately NOT in allowedTools:
+// an allow rule approves them for any path, while under 'dontAsk' the CLI
+// allows reads inside cwd (the workspace) and denies reads anywhere else.
 const READONLY_TOOLS = ['Read', 'Glob', 'Grep'];
 // Known destructive tools removed from the model's context entirely. Anything
 // else is still denied by permissionMode 'dontAsk' (deny-if-not-pre-approved).
@@ -170,7 +173,7 @@ export class ClaudeAgentProvider implements PlanProvider {
     const result = await this.drain(prompt, {
       cwd: ctx.workspaceRoot,
       systemPrompt: { type: 'preset', preset: 'claude_code', append },
-      allowedTools: READONLY_TOOLS,
+      tools: READONLY_TOOLS,
       disallowedTools: BLOCKED_TOOLS,
       permissionMode: 'dontAsk',
       outputFormat: { type: 'json_schema', schema: outlineJsonSchema() },
@@ -193,7 +196,7 @@ export class ClaudeAgentProvider implements PlanProvider {
         // gateway versions). The prompt carries the step intent + current file.
         cwd: session.workspaceRoot,
         systemPrompt: { type: 'preset', preset: 'claude_code', append: HYDRATE_SYSTEM_APPEND },
-        allowedTools: READONLY_TOOLS,
+        tools: READONLY_TOOLS,
         disallowedTools: BLOCKED_TOOLS,
         permissionMode: 'dontAsk',
         outputFormat: { type: 'json_schema', schema: hydratedStepJsonSchema() },
@@ -210,7 +213,7 @@ export class ClaudeAgentProvider implements PlanProvider {
     const result = await this.drain(buildChatPrompt(contextText, question), {
       cwd: ctx.workspaceRoot,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: CHAT_SYSTEM_APPEND },
-      allowedTools: READONLY_TOOLS,
+      tools: READONLY_TOOLS,
       disallowedTools: BLOCKED_TOOLS,
       permissionMode: 'dontAsk',
       ...this.sdkExtras(ctx.signal),

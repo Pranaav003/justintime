@@ -71,7 +71,7 @@ describe('produceOutline', () => {
     ]);
     await new ClaudeAgentProvider(fn).produceOutline('p', ctx);
     const opts = calls[0]!.options;
-    expect(opts.allowedTools).toEqual(['Read', 'Glob', 'Grep']);
+    expect(opts.tools).toEqual(['Read', 'Glob', 'Grep']);
     expect(opts.disallowedTools).toEqual(expect.arrayContaining(['Write', 'Edit', 'Bash']));
     expect(opts.permissionMode).toBe('dontAsk');
     expect(opts.cwd).toBe('/repo');
@@ -254,5 +254,20 @@ describe('repository Claude settings are never loaded', () => {
     const opts = calls[0]!.options;
     expect(opts.settingSources).toEqual(['user']);
     expect(opts.strictMcpConfig).toBe(true);
+  });
+
+  it.each([
+    ['outline', (p: ClaudeAgentProvider) => p.produceOutline('p', ctx), { type: 'result', subtype: 'success', structured_output: validOutlinePayload, session_id: 's' }],
+    ['hydrate', (p: ClaudeAgentProvider) => p.hydrateStep(outlineStep, { 'src/checkout.ts': 'x' }, { sessionId: 's', workspaceRoot: '/repo' }), { type: 'result', subtype: 'success', structured_output: validHydratedPayload, session_id: 's' }],
+    ['chat', (p: ClaudeAgentProvider) => p.answerQuestion('q', '', ctx), { type: 'result', subtype: 'success', result: 'a', session_id: 's' }],
+  ] as const)('%s: offers only read tools and leaves them to the CLI\'s working-directory check', async (_name, run, result) => {
+    // An allowedTools entry approves Read/Glob/Grep for ANY path (e.g. ~/.ssh);
+    // without it, dontAsk allows reads inside cwd and denies everything else.
+    const { fn, calls } = fakeQuery([result as SdkMessage]);
+    await run(new ClaudeAgentProvider(fn));
+    const opts = calls[0]!.options;
+    expect(opts.tools).toEqual(['Read', 'Glob', 'Grep']);
+    expect(opts.allowedTools).toBeUndefined();
+    expect(opts.permissionMode).toBe('dontAsk');
   });
 });
