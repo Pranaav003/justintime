@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HydratedStep } from './types';
 
 const host = vi.hoisted(() => ({
-  open: vi.fn(), show: vi.fn(), apply: vi.fn(), find: vi.fn(), save: vi.fn(), reveal: vi.fn(), decorate: vi.fn(),
+  open: vi.fn(), show: vi.fn(), apply: vi.fn(), find: vi.fn(), save: vi.fn(), reveal: vi.fn(), decorate: vi.fn(), decorationType: vi.fn(),
   docs: [] as { uri: { fsPath: string }; getText: () => string }[],
 }));
 vi.mock('vscode', () => {
@@ -26,7 +26,7 @@ vi.mock('vscode', () => {
       get textDocuments() { return host.docs; },
     },
     window: {
-      createTextEditorDecorationType: () => ({ dispose() {} }),
+      createTextEditorDecorationType: (options: unknown) => { host.decorationType(options); return { dispose() {} }; },
       onDidChangeActiveTextEditor: () => ({ dispose() {} }),
       showTextDocument: host.show, visibleTextEditors: [],
     },
@@ -286,5 +286,26 @@ describe('EditorBridge workspace boundary', () => {
     await bridge.searchCode('new');
     expect(await bridge.listFiles()).toEqual(['real/file']);
     expect(host.find).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('EditorBridge highlight colours', () => {
+  // VS Code pastes backgroundColor into a CSS rule unescaped, and these settings
+  // can come from a repository's .vscode/settings.json.
+  it.each([
+    'red; background-image: url(https://example.test/beacon)',
+    'rgba(0,0,0,0.1)} .monaco-editor { display: none',
+    'url(https://example.test/x)',
+  ])('replaces an unsafe colour %j with the default', (color) => {
+    host.decorationType.mockClear();
+    new EditorBridge(root, { highlightColor: color, secondaryHighlightColor: color }).dispose();
+    const colors = host.decorationType.mock.calls.map(([o]) => (o as { backgroundColor: string }).backgroundColor);
+    expect(colors).toEqual(['rgba(88, 166, 255, 0.15)', 'rgba(88, 166, 255, 0.08)']);
+  });
+
+  it.each(['red', '#58a6ff', '#58a6ff26', 'rgba(88, 166, 255, 0.15)', 'rgb(10 20 30 / 50%)', 'hsla(210, 100%, 67%, 0.2)', 'transparent'])('keeps the colour %j', (color) => {
+    host.decorationType.mockClear();
+    new EditorBridge(root, { highlightColor: color, secondaryHighlightColor: color }).dispose();
+    expect(host.decorationType.mock.calls.map(([o]) => (o as { backgroundColor: string }).backgroundColor)).toEqual([color, color]);
   });
 });

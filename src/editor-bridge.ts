@@ -62,6 +62,16 @@ class DiffContentProvider implements vscode.TextDocumentContentProvider {
   }
 }
 
+/**
+ * A colour keyword, hex colour or rgb()/hsl() call, else the fallback. VS Code
+ * inserts decoration colours into CSS unescaped, and the highlight settings can
+ * come from a repository's .vscode/settings.json.
+ */
+function cssColor(value: string, fallback: string): string {
+  const v = value.trim();
+  return /^(?:[a-z]+|#[0-9a-f]{3,8}|(?:rgba?|hsla?)\([0-9.,%\s/a-z-]*\))$/i.test(v) && !/url|expression/i.test(v) ? v : fallback;
+}
+
 export class EditorBridge implements vscode.Disposable {
   private readonly targetDecoration: vscode.TextEditorDecorationType;
   private readonly secondaryDecoration: vscode.TextEditorDecorationType;
@@ -76,11 +86,11 @@ export class EditorBridge implements vscode.Disposable {
   ) {
     this.paths = new WorkspacePaths(workspaceRoot);
     this.targetDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: config.highlightColor,
+      backgroundColor: cssColor(config.highlightColor, 'rgba(88, 166, 255, 0.15)'),
       isWholeLine: true,
     });
     this.secondaryDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: config.secondaryHighlightColor,
+      backgroundColor: cssColor(config.secondaryHighlightColor, 'rgba(88, 166, 255, 0.08)'),
       isWholeLine: true,
     });
     this.disposables.push(
