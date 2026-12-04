@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 (2026-12-04)
+
+Security fix. A repository's `.vscode/settings.json` could set `justintime.claudeExecutable` to choose the program JustInTime runs, or set `justintime.baseUrl` to send your stored API key and code to another server. Both settings are now read only from your user settings; workspace values are ignored.
+
+Also updates `cross-spawn` (via the Claude Agent SDK) to 7.1.2.
+
 ## 1.0.0 (2026-12-03)
 
 First public release.

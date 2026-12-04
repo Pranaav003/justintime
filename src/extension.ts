@@ -113,6 +113,16 @@ function log(level: LogLevel, message: string, error?: unknown): void {
 }
 let providerFactory: ProviderFactory = (maxSteps) => defaultProvider(maxSteps);
 
+/**
+ * A setting from the user's own settings only. Workspace and folder values are
+ * ignored, so a repository's .vscode/settings.json cannot choose a process to run
+ * or where the stored API key is sent.
+ */
+function userSetting(cfg: vscode.WorkspaceConfiguration, key: string): string | undefined {
+  const v = cfg.inspect<string>(key);
+  return v?.globalValue || v?.defaultValue || undefined;
+}
+
 /** Construct the configured provider, resolving keys from SecretStorage. */
 async function defaultProvider(maxSteps: number): Promise<PlanProvider> {
   const cfg = vscode.workspace.getConfiguration('justintime');
@@ -121,11 +131,10 @@ async function defaultProvider(maxSteps: number): Promise<PlanProvider> {
 
   if (provider === 'codex-cli') {
     // Executables are machine preferences; workspace settings cannot select a process to run.
-    const executable = cfg.inspect<string>('codexExecutable');
     return new CodexCliProvider({
       model,
       maxSteps,
-      executable: executable?.globalValue || executable?.defaultValue || undefined,
+      executable: userSetting(cfg, 'codexExecutable'),
       workspaceRoots: vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath),
       log,
     });
@@ -139,13 +148,14 @@ async function defaultProvider(maxSteps: number): Promise<PlanProvider> {
     return new ClaudeAgentProvider(makeClaudeQuery(), {
       maxSteps,
       model,
-      claudeExecutable: resolveClaudeExecutable(cfg.get<string>('claudeExecutable')),
+      claudeExecutable: resolveClaudeExecutable(userSetting(cfg, 'claudeExecutable')),
       ...(storedKey ? { apiKey: storedKey } : {}),
     });
   }
 
   const preset = OPENAI_FAMILY[provider] ?? OPENAI_FAMILY.custom!;
-  const baseUrl = cfg.get<string>('baseUrl') || preset.baseUrl;
+  // The stored API key goes to this URL, so a cloned repo's settings must not pick it.
+  const baseUrl = userSetting(cfg, 'baseUrl') || preset.baseUrl;
   if (!baseUrl) {
     throw new Error(`Set "justintime.baseUrl" for the ${provider} provider (run "JustInTime: Choose Provider").`);
   }

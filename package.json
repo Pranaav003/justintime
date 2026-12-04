@@ -2,7 +2,7 @@
   "name": "justintime",
   "displayName": "JustInTime",
   "description": "Step-by-step walkthroughs of your own code. Ask a question and it walks you through the files that matter, or describe a bug and it proposes each change as a diff you approve. Works with Claude, OpenAI, Ollama and Codex.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "pranaaviyer",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -171,12 +171,14 @@
         "justintime.baseUrl": {
           "type": "string",
           "default": "",
-          "description": "OpenAI-compatible base URL (including /v1). Used by the 'custom' provider; overrides the default for 'ollama'."
+          "scope": "machine",
+          "description": "OpenAI-compatible base URL (including /v1). Used by the 'custom' provider; overrides the default for 'ollama'. Workspace overrides are ignored."
         },
         "justintime.claudeExecutable": {
           "type": "string",
           "default": "",
-          "description": "Path to the `claude` CLI. Blank = auto-detect on PATH. JustInTime uses your installed Claude Code CLI instead of bundling it."
+          "scope": "machine",
+          "description": "Path to the `claude` CLI. Blank = auto-detect on PATH. JustInTime uses your installed Claude Code CLI instead of bundling it. Workspace overrides are ignored."
         },
         "justintime.codexExecutable": {
           "type": "string",

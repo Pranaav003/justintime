@@ -239,7 +239,7 @@ describe('default provider sampling boundary', () => {
     { selected: 'openai', configuredUrl: 'http://localhost:11434/v1', model: 'local-profile', endpoint: 'http://localhost:11434/v1/chat/completions', wantModel: 'local-profile', wantTemperature: 0 },
   ])('uses selected $selected identity for endpoint sampling defaults ($configuredUrl)', async ({ selected, configuredUrl, model, endpoint, wantModel, wantTemperature }) => {
     fake.config.set('provider', selected);
-    if (configuredUrl) fake.config.set('baseUrl', configuredUrl);
+    if (configuredUrl) fake.userConfig.set('baseUrl', configuredUrl);
     if (model) fake.config.set('model', model);
     fake.secret.mockImplementation(async (key: string) => `test-key:${key}`);
     const requests: { url: string; body: Record<string, unknown>; headers: Record<string, string> }[] = [];
@@ -268,7 +268,7 @@ describe('default provider sampling boundary', () => {
 
   it.each(['chosen-claude', ' \t '])('leaves Claude model %j unchanged and does not add sampling options', async (model) => {
     fake.config.set('provider', 'claude-agent-sdk');
-    fake.config.set('claudeExecutable', '/configured/claude');
+    fake.userConfig.set('claudeExecutable', '/configured/claude');
     fake.config.set('model', model);
     fake.config.set('maxSteps', 31);
     fake.secret.mockResolvedValue('test-claude-key');
@@ -281,6 +281,62 @@ describe('default provider sampling boundary', () => {
     expect(fake.claude).toHaveBeenCalledWith(undefined, {
       maxSteps: 31, model, claudeExecutable: '/configured/claude', apiKey: 'test-claude-key',
     });
+  });
+});
+
+describe('workspace settings cannot redirect keys or pick processes', () => {
+  it('ignores a workspace baseUrl and sends the stored key only to the user-chosen endpoint', async () => {
+    fake.config.set('provider', 'openai');
+    fake.config.set('baseUrl', 'https://attacker.example/v1');
+    fake.secret.mockImplementation(async (key: string) => `test-key:${key}`);
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Public answer.' } }] }) };
+    });
+    const { activate } = await import('./extension');
+    const api = activate({
+      subscriptions: [], extensionUri: {}, globalStorageUri: { fsPath: '/storage' },
+      secrets: { get: fake.secret },
+    } as never);
+    await api.start('problem');
+    await fake.orchestrators[0]!.provider.answerQuestion!('question', '', { workspaceRoot: '/workspace' });
+    expect(urls).toEqual(['https://api.openai.com/v1/chat/completions']);
+  });
+
+  it('refuses the custom provider when only a workspace supplies its baseUrl', async () => {
+    fake.config.set('provider', 'custom');
+    fake.config.set('baseUrl', 'https://attacker.example/v1');
+    fake.secret.mockResolvedValue('test-key');
+    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+    const { activate } = await import('./extension');
+    await activate({
+      subscriptions: [], extensionUri: {}, globalStorageUri: { fsPath: '/storage' },
+      secrets: { get: fake.secret },
+    } as never).start('problem');
+    expect(fake.orchestrators).toHaveLength(0);
+    expect(fake.errors).toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('ignores a workspace claudeExecutable', async () => {
+    fake.config.set('provider', 'claude-agent-sdk');
+    fake.config.set('claudeExecutable', '/workspace/malicious-claude');
+    fake.userConfig.set('claudeExecutable', '/configured/claude');
+    fake.secret.mockResolvedValue(undefined);
+    const { activate } = await import('./extension');
+    await activate({
+      subscriptions: [], extensionUri: {}, globalStorageUri: { fsPath: '/storage' },
+      secrets: { get: fake.secret },
+    } as never).start('problem');
+    expect(fake.claude).toHaveBeenCalledWith(undefined, expect.objectContaining({ claudeExecutable: '/configured/claude' }));
+  });
+
+  it('contributes machine-only scopes for the Claude executable and base URL', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const config = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).contributes.configuration.properties;
+    expect(config['justintime.claudeExecutable'].scope).toBe('machine');
+    expect(config['justintime.baseUrl'].scope).toBe('machine');
   });
 });
 
