@@ -130,6 +130,11 @@ export class ClaudeAgentProvider implements PlanProvider {
   /** SDK options conditional on provider config + a caller-supplied abort signal. */
   private sdkExtras(signal?: AbortSignal): Record<string, unknown> {
     const extras: Record<string, unknown> = {
+      // Never load the repository's .claude/settings*.json or .mcp.json: their hooks
+      // and MCP servers run shell commands, and non-interactive runs skip the
+      // CLI's folder-trust prompt. User settings (auth, gateway env) still apply.
+      settingSources: ['user'],
+      strictMcpConfig: true,
       ...(this.model ? { model: this.model } : {}),
       ...(this.claudeExecutable ? { pathToClaudeCodeExecutable: this.claudeExecutable } : {}),
       ...(this.maxTurns ? { maxTurns: this.maxTurns } : {}),

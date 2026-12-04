@@ -240,3 +240,19 @@ describe('setup problems become friendly errors', () => {
     expect((err as Error).message).toContain('Something odd happened');
   });
 });
+
+describe('repository Claude settings are never loaded', () => {
+  // A cloned repo's .claude/settings.json (hooks) and .mcp.json (servers) run
+  // shell commands when the CLI loads them; non-interactive mode skips the trust prompt.
+  it.each([
+    ['outline', (p: ClaudeAgentProvider) => p.produceOutline('p', ctx), { type: 'result', subtype: 'success', structured_output: validOutlinePayload, session_id: 's' }],
+    ['hydrate', (p: ClaudeAgentProvider) => p.hydrateStep(outlineStep, { 'src/checkout.ts': 'x' }, { sessionId: 's', workspaceRoot: '/repo' }), { type: 'result', subtype: 'success', structured_output: validHydratedPayload, session_id: 's' }],
+    ['chat', (p: ClaudeAgentProvider) => p.answerQuestion('q', '', ctx), { type: 'result', subtype: 'success', result: 'a', session_id: 's' }],
+  ] as const)('%s: loads only user settings and only explicitly passed MCP servers', async (_name, run, result) => {
+    const { fn, calls } = fakeQuery([result as SdkMessage]);
+    await run(new ClaudeAgentProvider(fn));
+    const opts = calls[0]!.options;
+    expect(opts.settingSources).toEqual(['user']);
+    expect(opts.strictMcpConfig).toBe(true);
+  });
+});
